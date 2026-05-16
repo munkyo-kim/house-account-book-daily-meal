@@ -200,7 +200,9 @@
     margin-bottom: 16px;
     position: relative; overflow: hidden;
     box-shadow: 0 4px 20px rgba(24,24,27,0.12);
+    cursor: pointer;
   }
+  .hero-card:active { opacity: 0.82; transition: opacity .1s; }
   .hero-card::before {
     content: "";
     position: absolute; inset: 0;
@@ -243,8 +245,14 @@
     border-radius: var(--radius-lg);
     padding: 14px;
     transition: all .2s;
+    cursor: pointer;
   }
   .cat-card:hover { box-shadow: var(--shadow-hover); transform: translateY(-1px); }
+  .cat-card-chevron {
+    font-size: 14px; color: var(--muted-2);
+    line-height: 1; transition: color .15s;
+  }
+  .cat-card:hover .cat-card-chevron { color: var(--muted); }
   .cat-card-head {
     display: flex; align-items: center; justify-content: space-between;
     margin-bottom: 8px;
@@ -738,5 +746,37 @@
     background: var(--surface-2); padding: 2px 8px; border-radius: 6px;
     font-size: 13px; color: var(--ink-2);
     font-family: 'SF Mono', Consolas, monospace;
+  }
+
+  /* ───────── 차트 범례 ───────── */
+  .chart-legend {
+    display: flex; flex-direction: column;
+  }
+  .chart-legend-item {
+    display: grid;
+    grid-template-columns: 10px 1fr auto auto;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-soft);
+    font-size: 13px;
+  }
+  .chart-legend-item:last-child { border-bottom: none; }
+  .chart-legend-dot {
+    width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0;
+  }
+  .chart-legend-label {
+    color: var(--ink-2); font-weight: 500;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .chart-legend-pct {
+    color: var(--muted); font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: right; white-space: nowrap; min-width: 44px;
+  }
+  .chart-legend-val {
+    color: var(--ink); font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    text-align: right; white-space: nowrap; min-width: 78px;
   }
 </style>

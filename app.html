@@ -340,6 +340,7 @@
       return '<div class="cat-card" data-g="' + g + '">' +
         '<div class="cat-card-head">' +
           '<div class="cat-card-name"><span class="cat-dot"></span>' + g + '</div>' +
+          '<span class="cat-card-chevron">›</span>' +
         '</div>' +
         '<div class="cat-card-value">' + fmtKRW(actual) + '</div>' +
         '<div class="cat-bar"><div class="cat-bar-fill" style="width:' + pct + '%"></div></div>' +
@@ -347,6 +348,18 @@
     }).join('') + '</div>';
 
     $('budget-summary').innerHTML = hero + cats;
+
+    // 카테고리 카드 클릭 → 차트 모달
+    $('budget-summary').querySelectorAll('.cat-card').forEach(function (card) {
+      card.addEventListener('click', function () {
+        openGroupChartModal(card.getAttribute('data-g'));
+      });
+    });
+    // 히어로 카드 클릭 → 전체 그룹 차트
+    var heroCard = $('budget-summary').querySelector('.hero-card');
+    if (heroCard) {
+      heroCard.addEventListener('click', function () { openGroupChartModal('_all'); });
+    }
   }
 
   function renderGroupFilter() {
@@ -1150,6 +1163,129 @@
       };
       reader.readAsDataURL(file);
     });
+  }
+
+  // ═════════════════════════════════════════════════════════
+  // 차트 모달 (카테고리 카드 클릭 → 도넛 파이 차트)
+  // ═════════════════════════════════════════════════════════
+  function openGroupChartModal(group) {
+    var s = state.budget.summary;
+    if (!s) return;
+
+    var title, items;
+
+    if (group === '_all') {
+      // 히어로 카드 → 대분류 전체 비교
+      title = '이번 달 전체 현황';
+      var allGroups = ['수입', '저축', '투자', '고정지출', '변동지출'];
+      items = allGroups.map(function (g) {
+        return { label: g, value: (s.byGroup[g] && s.byGroup[g].actual) || 0 };
+      }).filter(function (it) { return it.value > 0; });
+    } else {
+      // 카테고리 카드 → 해당 대분류의 세부 항목
+      title = group + ' 상세';
+      items = [];
+      Object.keys(s.byCategory).forEach(function (cat) {
+        var d = s.byCategory[cat];
+        if (d.group === group && d.actual > 0) {
+          items.push({ label: cat, value: d.actual });
+        }
+      });
+      items.sort(function (a, b) { return b.value - a.value; });
+    }
+
+    if (items.length === 0) {
+      toast('기록된 내역이 없어요');
+      return;
+    }
+
+    $('chart-modal-title').textContent = title;
+    $('chart-modal-body').innerHTML = buildPieChartHtml(items);
+    openModal('chart-modal');
+  }
+
+  function buildPieChartHtml(items) {
+    var total = 0;
+    items.forEach(function (it) { total += it.value; });
+    if (total === 0) {
+      return '<div class="empty-state"><span class="emoji">📊</span>금액 데이터가 없어요</div>';
+    }
+
+    // 차트 색상 팔레트
+    var COLORS = ['#FF6B6B', '#FF9F43', '#FECA57', '#1DD1A1', '#48DBFB',
+                  '#A29BFE', '#FD79A8', '#6C5CE7', '#00CEC9', '#E17055'];
+
+    var cx = 120, cy = 120, outerR = 96, innerR = 57;
+
+    // 누적 각도 계산
+    var cumAngle = -Math.PI / 2;
+    var slices = items.map(function (it, i) {
+      var pct = it.value / total;
+      var startA = cumAngle;
+      cumAngle += pct * 2 * Math.PI;
+      return {
+        label: it.label, value: it.value, pct: pct,
+        startA: startA, endA: cumAngle,
+        color: COLORS[i % COLORS.length],
+      };
+    });
+
+    // 각도 → SVG 좌표
+    function toXY(angle, radius) {
+      return [cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)];
+    }
+
+    // 도넛 슬라이스 path
+    var paths;
+    if (slices.length === 1) {
+      // 단일 항목은 원으로 처리
+      paths = '<circle cx="' + cx + '" cy="' + cy + '" r="' + outerR + '" fill="' + slices[0].color + '"/>' +
+              '<circle cx="' + cx + '" cy="' + cy + '" r="' + innerR + '" fill="#fff"/>';
+    } else {
+      paths = slices.map(function (sl) {
+        var largeArc = (sl.endA - sl.startA) > Math.PI ? 1 : 0;
+        var os  = toXY(sl.startA, outerR);
+        var oe  = toXY(sl.endA,   outerR);
+        var ie  = toXY(sl.endA,   innerR);
+        var is_ = toXY(sl.startA, innerR);
+        var d = 'M '  + os[0].toFixed(2)  + ' ' + os[1].toFixed(2) +
+                ' A ' + outerR + ' ' + outerR + ' 0 ' + largeArc + ' 1 ' +
+                        oe[0].toFixed(2)  + ' ' + oe[1].toFixed(2) +
+                ' L ' + ie[0].toFixed(2)  + ' ' + ie[1].toFixed(2) +
+                ' A ' + innerR + ' ' + innerR + ' 0 ' + largeArc + ' 0 ' +
+                        is_[0].toFixed(2) + ' ' + is_[1].toFixed(2) +
+                ' Z';
+        return '<path d="' + d + '" fill="' + sl.color + '" stroke="#fff" stroke-width="2.5"/>';
+      }).join('');
+    }
+
+    // 도넛 중앙 합계 텍스트
+    var totalStr = escapeHtml(fmtKRW(total));
+    var centerText =
+      '<text x="' + cx + '" y="' + (cy - 8) + '" text-anchor="middle" ' +
+        'font-size="11" fill="#71717a" font-family="inherit">합계</text>' +
+      '<text x="' + cx + '" y="' + (cy + 12) + '" text-anchor="middle" ' +
+        'font-size="14" font-weight="700" fill="#18181b" font-family="inherit">' + totalStr + '</text>';
+
+    var svg =
+      '<svg viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg" ' +
+          'style="width:200px;height:200px;display:block;margin:8px auto 22px;">' +
+        paths + centerText +
+      '</svg>';
+
+    // 범례 (항목명 · % · 금액)
+    var legend = '<div class="chart-legend">' +
+      slices.map(function (sl) {
+        return '<div class="chart-legend-item">' +
+          '<span class="chart-legend-dot" style="background:' + sl.color + '"></span>' +
+          '<span class="chart-legend-label">' + escapeHtml(sl.label) + '</span>' +
+          '<span class="chart-legend-pct">' + (sl.pct * 100).toFixed(1) + '%</span>' +
+          '<span class="chart-legend-val">'  + fmtKRW(sl.value) + '</span>' +
+        '</div>';
+      }).join('') +
+    '</div>';
+
+    return svg + legend;
   }
 
   // ═════════════════════════════════════════════════════════
