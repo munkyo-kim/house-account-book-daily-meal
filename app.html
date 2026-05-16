@@ -1,0 +1,1422 @@
+<script>
+(function () {
+  'use strict';
+
+  // ─────────────────────────────────────────────────────────
+  // State
+  // ─────────────────────────────────────────────────────────
+  var bootstrap = null;
+  var state = {
+    tab: 'budget',
+    budget: {
+      year:  new Date().getFullYear(),
+      month: new Date().getMonth() + 1,
+      transactions: [],
+      summary: null,
+      filterGroup:  'all',
+      filterMember: 'all',
+      loading: false,
+      monthsCache: {},   // "YYYY-MM" → { transactions, summary }
+      pendingMonths: {}, // "YYYY-MM" → true (진행 중 플래그)
+    },
+    meals: {
+      year:  new Date().getFullYear(),
+      month: new Date().getMonth() + 1,
+      meals: [],
+      totalPrice: 0,
+      photoDates: [],
+      loading: false,
+      monthsCache: {},
+      pendingMonths: {},
+    },
+    // 사진 dataURL 캐시 (key = 'YYYY-MM-DD')
+    photoCache: {},
+    // 현재 day-modal 이 보고 있는 날짜
+    currentDayDate: null,
+  };
+
+  var DOW_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
+
+  // 식사구분 정렬 우선순위 (아침→점심→저녁)
+  var MEAL_TYPE_ORDER = { '아침': 0, '점심': 1, '저녁': 2 };
+
+  // ─────────────────────────────────────────────────────────
+  // 서버 호출 (google.script.run → Promise 래핑)
+  // ─────────────────────────────────────────────────────────
+  function call(fnName /* ...args */) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function (resolve, reject) {
+      google.script.run
+        .withSuccessHandler(resolve)
+        .withFailureHandler(function (err) {
+          reject(new Error(err && err.message ? err.message : String(err)));
+        })
+        [fnName].apply(null, args);
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 유틸
+  // ─────────────────────────────────────────────────────────
+  function $(id) { return document.getElementById(id); }
+  function fmtKRW(n) {
+    n = Number(n) || 0;
+    var sym = (bootstrap && bootstrap.currencySymbol) || '₩';
+    return sym + n.toLocaleString('ko-KR');
+  }
+  function pad2(n) { return n < 10 ? '0' + n : String(n); }
+  function todayYMD() {
+    var d = new Date();
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function splitCategory(cat) {
+    var s = String(cat || '');
+    var m = s.match(/^(\S+)\s+(.+)$/);
+    if (m) return { icon: m[1], name: m[2] };
+    return { icon: '•', name: s };
+  }
+  function parseYMD(ymd) {
+    var p = String(ymd).split('-');
+    return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+  }
+  function monthKey(year, month) { return year + '-' + pad2(month); }
+
+  // 토스트
+  var toastTimer = null;
+  function toast(msg, isError) {
+    var el = $('toast');
+    el.textContent = msg;
+    el.classList.toggle('error', !!isError);
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2600);
+  }
+
+  // 모달
+  function openModal(id) { $(id).classList.add('open'); }
+  function closeModal(id) { $(id).classList.remove('open'); }
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-close]');
+    if (btn) { closeModal(btn.getAttribute('data-close')); return; }
+    if (e.target.classList && e.target.classList.contains('modal-backdrop')) {
+      e.target.classList.remove('open');
+    }
+  });
+
+  // ─────────────────────────────────────────────────────────
+  // 부트스트랩
+  // ─────────────────────────────────────────────────────────
+  function init() {
+    call('getAppBootstrap').then(function (boot) {
+      bootstrap = boot;
+      $('user-chip').textContent = boot.email || '(게스트)';
+
+      if (!boot.authorized) {
+        $('gate').style.display = 'block';
+        $('gate-email').textContent = boot.email || '(확인 불가)';
+        $('gate-contact').textContent = boot.allowedContact || '관리자';
+        return;
+      }
+
+      $('app').style.display = 'block';
+      setupTabs();
+      setupBudgetView();
+      setupMealsView();
+      setupMonthPicker();
+      setupPullToRefresh();
+      refreshBudget();
+      // 식단도 백그라운드에서 미리 당겨놓기 → 탭 전환 즉시 표시
+      setTimeout(prefetchMealsMonth, 50);
+    }).catch(function (err) {
+      document.body.innerHTML =
+        '<div class="gate"><span class="emoji">⚠️</span><h2>초기화 실패</h2><p>' +
+        escapeHtml(err.message) + '</p></div>';
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 탭
+  // ─────────────────────────────────────────────────────────
+  function setupTabs() {
+    var btns = document.querySelectorAll('.tab-nav button');
+    btns.forEach(function (b) {
+      b.addEventListener('click', function () {
+        var tab = b.getAttribute('data-tab');
+        state.tab = tab;
+        btns.forEach(function (x) { x.classList.toggle('active', x === b); });
+        document.querySelectorAll('.view').forEach(function (v) { v.classList.remove('active'); });
+        $('view-' + tab).classList.add('active');
+        if (tab === 'meals') refreshMeals();
+      });
+    });
+  }
+
+  // ═════════════════════════════════════════════════════════
+  // 가계부 뷰
+  // ═════════════════════════════════════════════════════════
+  function setupBudgetView() {
+    $('budget-prev').addEventListener('click', function () { shiftBudgetMonth(-1); });
+    $('budget-next').addEventListener('click', function () { shiftBudgetMonth(1); });
+    $('budget-add-btn').addEventListener('click', function () { openTxModal(null); });
+
+    var memberSel = $('tx-member');
+    memberSel.innerHTML = '';
+    bootstrap.members.forEach(function (m) {
+      var o = document.createElement('option');
+      o.value = m; o.textContent = m;
+      memberSel.appendChild(o);
+    });
+
+    var groupSel = $('tx-group');
+    groupSel.innerHTML = '';
+    Object.keys(bootstrap.budgetCategories).forEach(function (g) {
+      var o = document.createElement('option');
+      o.value = g; o.textContent = g;
+      groupSel.appendChild(o);
+    });
+    groupSel.addEventListener('change', updateTxCategoryOptions);
+    updateTxCategoryOptions();
+
+    $('tx-form').addEventListener('submit', onTxSubmit);
+
+    renderGroupFilter();
+    renderMemberFilter();
+  }
+
+  function updateTxCategoryOptions() {
+    var group = $('tx-group').value;
+    var list = (bootstrap.budgetCategories[group] || []);
+    var sel = $('tx-category');
+    var current = sel.value;
+    sel.innerHTML = '';
+    list.forEach(function (c) {
+      var o = document.createElement('option');
+      o.value = c; o.textContent = c;
+      sel.appendChild(o);
+    });
+    if (list.indexOf(current) !== -1) sel.value = current;
+  }
+
+  function shiftBudgetMonth(delta) {
+    var d = new Date(state.budget.year, state.budget.month - 1 + delta, 1);
+    state.budget.year = d.getFullYear();
+    state.budget.month = d.getMonth() + 1;
+    refreshBudget();
+  }
+
+  // 월 데이터를 가져온다. 캐시 있으면 즉시 resolve, 없으면 서버 호출.
+  function loadBudgetMonth(year, month) {
+    var key = monthKey(year, month);
+    if (state.budget.monthsCache[key]) {
+      return Promise.resolve(state.budget.monthsCache[key]);
+    }
+    if (state.budget.pendingMonths[key]) {
+      // 이미 요청 진행 중 — 폴링으로 대기 (간단 버전)
+      return new Promise(function (resolve, reject) {
+        var tries = 0;
+        var t = setInterval(function () {
+          if (state.budget.monthsCache[key]) {
+            clearInterval(t); resolve(state.budget.monthsCache[key]);
+          } else if (!state.budget.pendingMonths[key] || ++tries > 50) {
+            clearInterval(t); reject(new Error('요청 실패'));
+          }
+        }, 100);
+      });
+    }
+    state.budget.pendingMonths[key] = true;
+    return call('listTransactions', year, month).then(function (res) {
+      var data = { transactions: res.transactions || [], summary: res.summary || null };
+      state.budget.monthsCache[key] = data;
+      delete state.budget.pendingMonths[key];
+      return data;
+    }).catch(function (err) {
+      delete state.budget.pendingMonths[key];
+      throw err;
+    });
+  }
+
+  function refreshBudget() {
+    var year = state.budget.year, month = state.budget.month;
+    var key = monthKey(year, month);
+    $('budget-month-label').textContent = year + '년 ' + month + '월';
+
+    // 캐시 히트 — 즉시 렌더
+    if (state.budget.monthsCache[key]) {
+      var data = state.budget.monthsCache[key];
+      state.budget.transactions = data.transactions;
+      state.budget.summary = data.summary;
+      renderBudgetSummary();
+      renderBudgetList();
+      prefetchAdjacentBudgetMonths();
+      return;
+    }
+
+    // 캐시 미스 — 로딩 표시
+    $('budget-summary').innerHTML = '';
+    $('budget-list').innerHTML = '<div class="loading">불러오는 중…</div>';
+    state.budget.loading = true;
+
+    loadBudgetMonth(year, month).then(function (data) {
+      state.budget.loading = false;
+      // 요청하는 동안 사용자가 다른 달로 이동했으면 렌더 스킵
+      if (state.budget.year !== year || state.budget.month !== month) return;
+      state.budget.transactions = data.transactions;
+      state.budget.summary = data.summary;
+      renderBudgetSummary();
+      renderBudgetList();
+      prefetchAdjacentBudgetMonths();
+    }).catch(function (err) {
+      state.budget.loading = false;
+      if (state.budget.year !== year || state.budget.month !== month) return;
+      $('budget-summary').innerHTML = '';
+      $('budget-list').innerHTML =
+        '<div class="empty-state"><span class="emoji">⚠️</span>' + escapeHtml(err.message) + '</div>';
+    });
+  }
+
+  // 현재 달 주변(전/다음 달)을 백그라운드에서 미리 당겨놓기
+  function prefetchAdjacentBudgetMonths() {
+    var year = state.budget.year, month = state.budget.month;
+    [-1, 1].forEach(function (delta) {
+      var d = new Date(year, month - 1 + delta, 1);
+      var y = d.getFullYear(), m = d.getMonth() + 1;
+      var key = monthKey(y, m);
+      if (state.budget.monthsCache[key] || state.budget.pendingMonths[key]) return;
+      loadBudgetMonth(y, m).catch(function () {}); // 조용히 실패
+    });
+  }
+
+  // 데이터가 바뀌면 캐시 전체 무효화
+  function invalidateBudgetCache() {
+    state.budget.monthsCache = {};
+    state.budget.pendingMonths = {};
+  }
+
+  function renderBudgetSummary() {
+    var s = state.budget.summary;
+    if (!s) { $('budget-summary').innerHTML = ''; return; }
+
+    var surplus = s.surplus || 0;
+    var income  = s.totalIncome || 0;
+    var outflow = s.totalOutflow || 0;
+    var sign = surplus >= 0 ? '+ ' : '− ';
+    var surplusCls = surplus < 0 ? ' negative' : '';
+
+    var hero =
+      '<div class="hero-card">' +
+        '<div class="hero-label">이번 달 잉여 현금</div>' +
+        '<div class="hero-value' + surplusCls + '">' + sign + fmtKRW(Math.abs(surplus)) + '</div>' +
+        '<div class="hero-breakdown">' +
+          '<div class="hero-breakdown-item">' +
+            '<div class="label">총 수입</div>' +
+            '<div class="value income">' + fmtKRW(income) + '</div>' +
+          '</div>' +
+          '<div class="hero-breakdown-item">' +
+            '<div class="label">총 지출·저축</div>' +
+            '<div class="value">' + fmtKRW(outflow) + '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    var groups = ['수입', '저축', '투자', '고정지출', '변동지출'];
+    var maxActual = 0;
+    groups.forEach(function (g) {
+      var v = (s.byGroup[g] && s.byGroup[g].actual) || 0;
+      if (v > maxActual) maxActual = v;
+    });
+
+    var cats = '<div class="category-grid">' + groups.map(function (g) {
+      var actual = (s.byGroup[g] && s.byGroup[g].actual) || 0;
+      var budget = (s.byGroup[g] && s.byGroup[g].budget) || 0;
+      var pct = 0;
+      if (budget > 0) pct = Math.min(100, Math.round(actual / budget * 100));
+      else if (maxActual > 0) pct = Math.round(actual / maxActual * 100);
+
+      return '<div class="cat-card" data-g="' + g + '">' +
+        '<div class="cat-card-head">' +
+          '<div class="cat-card-name"><span class="cat-dot"></span>' + g + '</div>' +
+        '</div>' +
+        '<div class="cat-card-value">' + fmtKRW(actual) + '</div>' +
+        '<div class="cat-bar"><div class="cat-bar-fill" style="width:' + pct + '%"></div></div>' +
+      '</div>';
+    }).join('') + '</div>';
+
+    $('budget-summary').innerHTML = hero + cats;
+  }
+
+  function renderGroupFilter() {
+    var groups = ['all'].concat(Object.keys(bootstrap.budgetCategories));
+    var html = groups.map(function (g) {
+      var label = g === 'all' ? '전체' : g;
+      return '<button class="chip' + (state.budget.filterGroup === g ? ' active' : '') +
+        '" data-group="' + g + '">' + label + '</button>';
+    }).join('');
+    $('budget-group-filter').innerHTML = html;
+    $('budget-group-filter').querySelectorAll('.chip').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.budget.filterGroup = btn.getAttribute('data-group');
+        renderGroupFilter();
+        renderBudgetList();
+      });
+    });
+  }
+
+  function renderMemberFilter() {
+    var members = ['all'].concat(bootstrap.members);
+    var html = members.map(function (m) {
+      var label = m === 'all' ? '전체 구성원' : m;
+      return '<button class="chip' + (state.budget.filterMember === m ? ' active' : '') +
+        '" data-member="' + m + '">' + label + '</button>';
+    }).join('');
+    $('budget-member-filter').innerHTML = html;
+    $('budget-member-filter').querySelectorAll('.chip').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.budget.filterMember = btn.getAttribute('data-member');
+        renderMemberFilter();
+        renderBudgetList();
+      });
+    });
+  }
+
+  function renderBudgetList() {
+    var items = state.budget.transactions.filter(function (t) {
+      if (state.budget.filterGroup !== 'all' && t.group !== state.budget.filterGroup) return false;
+      if (state.budget.filterMember !== 'all' && t.member !== state.budget.filterMember) return false;
+      return true;
+    });
+
+    $('budget-count').textContent = '총 ' + items.length + '건 · 이번 달';
+
+    if (items.length === 0) {
+      $('budget-list').innerHTML =
+        '<div class="empty-state"><span class="emoji">📝</span>기록된 거래가 없어요.<br>＋ 새 거래 버튼으로 추가해 보세요.</div>';
+      return;
+    }
+
+    var byDate = {};
+    items.forEach(function (t) {
+      if (!byDate[t.date]) byDate[t.date] = [];
+      byDate[t.date].push(t);
+    });
+    var dates = Object.keys(byDate).sort(function (a, b) { return a < b ? 1 : -1; });
+
+    var html = dates.map(function (date) {
+      var txs = byDate[date].slice().sort(function (a, b) {
+        return (a.createdAt || '') < (b.createdAt || '') ? 1 : -1;
+      });
+      var daySum = 0;
+      txs.forEach(function (t) {
+        if (t.group === '수입') daySum += t.actual;
+        else daySum -= t.actual;
+      });
+      var daySumStr = (daySum >= 0 ? '+ ' : '− ') + fmtKRW(Math.abs(daySum));
+
+      var d = parseYMD(date);
+      var dateLabel = (d.getMonth() + 1) + '월 ' + d.getDate() + '일';
+      var dow = DOW_NAMES[d.getDay()];
+
+      var itemsHtml = txs.map(function (t) {
+        var parts = splitCategory(t.category);
+        var isIncome = t.group === '수입';
+        var amountCls = isIncome ? 'income' : 'expense';
+        var amountPrefix = isIncome ? '+ ' : '';
+
+        var sub = escapeHtml(t.member);
+        if (t.note) sub += '<span class="dot"></span>' + escapeHtml(t.note);
+
+        return '<div class="tx-item" data-id="' + escapeHtml(t.id) + '">' +
+          '<div class="tx-icon" data-g="' + escapeHtml(t.group) + '">' + escapeHtml(parts.icon) + '</div>' +
+          '<div class="tx-body">' +
+            '<div class="tx-title">' + escapeHtml(parts.name) + '</div>' +
+            '<div class="tx-sub">' + sub + '</div>' +
+          '</div>' +
+          '<div class="tx-amount ' + amountCls + '">' + amountPrefix + fmtKRW(t.actual) + '</div>' +
+        '</div>';
+      }).join('');
+
+      return '<div class="day-section">' +
+        '<div class="day-section-header">' +
+          '<div class="day-date">' + dateLabel + ' <span class="day-dow">' + dow + '</span></div>' +
+          '<div class="day-sum">' + daySumStr + '</div>' +
+        '</div>' +
+        '<div class="tx-group">' + itemsHtml + '</div>' +
+      '</div>';
+    }).join('');
+
+    $('budget-list').innerHTML = html;
+    $('budget-list').querySelectorAll('.tx-item').forEach(function (el) {
+      el.addEventListener('click', function () {
+        var id = el.getAttribute('data-id');
+        var tx = state.budget.transactions.find(function (t) { return t.id === id; });
+        if (tx) openTxViewModal(tx);
+      });
+    });
+  }
+
+  function openTxViewModal(tx) {
+    var parts = splitCategory(tx.category);
+    var isIncome = tx.group === '수입';
+    var d = parseYMD(tx.date);
+    var dateStr = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 (' + DOW_NAMES[d.getDay()] + ')';
+
+    $('tx-view-title').textContent = parts.icon + ' ' + parts.name;
+
+    var rows = [
+      { label: '날짜',   value: dateStr },
+      { label: '구성원', value: tx.member },
+      { label: '대분류', value: tx.group },
+      { label: '금액',   value: (isIncome ? '+ ' : '− ') + fmtKRW(tx.actual),
+        cls: (isIncome ? 'income' : 'expense') + ' tx-view-amount' },
+    ];
+    if (tx.note) rows.push({ label: '비고', value: tx.note });
+
+    $('tx-view-body').innerHTML = rows.map(function (r) {
+      return '<div class="tx-view-row">' +
+        '<span class="tx-view-label">' + escapeHtml(r.label) + '</span>' +
+        '<span class="tx-view-value ' + (r.cls || '') + '">' + escapeHtml(r.value) + '</span>' +
+      '</div>';
+    }).join('');
+
+    // 수정 버튼 → 편집 모달로 전환
+    $('tx-view-edit-btn').onclick = function () {
+      closeModal('tx-view-modal');
+      setTimeout(function () { openTxModal(tx); }, 240);
+    };
+
+    // 삭제 버튼
+    $('tx-view-delete-btn').disabled = false;
+    $('tx-view-delete-btn').onclick = function () {
+      if (!confirm('이 거래를 삭제할까요?')) return;
+      $('tx-view-delete-btn').disabled = true;
+      call('deleteTransaction', tx.id).then(function () {
+        closeModal('tx-view-modal');
+        toast('삭제됐어요');
+        invalidateBudgetCache();
+        refreshBudget();
+      }).catch(function (err) {
+        toast(err.message, true);
+        $('tx-view-delete-btn').disabled = false;
+      });
+    };
+
+    openModal('tx-view-modal');
+  }
+
+  function openTxModal(tx) {
+    $('tx-id').value = tx ? tx.id : '';
+    $('tx-modal-title').textContent = tx ? '거래 수정' : '새 거래';
+    $('tx-date').value = tx ? tx.date : todayYMD();
+    $('tx-member').value = tx ? tx.member : bootstrap.members[0];
+    $('tx-group').value = tx ? tx.group : '변동지출';
+    updateTxCategoryOptions();
+    $('tx-category').value = tx ? tx.category : ($('tx-category').options[0] && $('tx-category').options[0].value);
+    $('tx-budget').value = tx ? tx.budget : 0;
+    $('tx-actual').value = tx ? tx.actual : '';
+    $('tx-note').value = tx ? tx.note : '';
+    openModal('tx-modal');
+    setTimeout(function () { $('tx-actual').focus(); }, 150);
+  }
+
+  function onTxSubmit(e) {
+    e.preventDefault();
+    var id = $('tx-id').value;
+    var data = {
+      date:     $('tx-date').value,
+      member:   $('tx-member').value,
+      category: $('tx-category').value,
+      budget:   Number($('tx-budget').value) || 0,
+      actual:   Number($('tx-actual').value) || 0,
+      note:     $('tx-note').value,
+    };
+    var btn = $('tx-save-btn');
+    btn.disabled = true;
+    var p = id
+      ? call('updateTransaction', id, data)
+      : call('addTransaction', data);
+    p.then(function () {
+      closeModal('tx-modal');
+      toast(id ? '수정됐어요' : '추가됐어요');
+      invalidateBudgetCache();
+      refreshBudget();
+    }).catch(function (err) {
+      toast(err.message, true);
+    }).then(function () { btn.disabled = false; });
+  }
+
+
+  // ═════════════════════════════════════════════════════════
+  // 식단 뷰
+  // ═════════════════════════════════════════════════════════
+  function setupMealsView() {
+    $('meals-prev').addEventListener('click', function () { shiftMealsMonth(-1); });
+    $('meals-next').addEventListener('click', function () { shiftMealsMonth(1); });
+
+    // 식사구분 드롭다운은 모달 열 때마다 동적으로 채움 (날짜별 잔여 타입에 따라).
+    // 여기서는 필드만 보이게 보장.
+    $('meal-type-field').style.display = '';
+
+    $('meal-form').addEventListener('submit', onMealSubmit);
+    $('meal-delete-btn').addEventListener('click', onMealDelete);
+
+    // 날짜별 상세 모달
+    $('day-meal-add-btn').addEventListener('click', function () {
+      if (!state.currentDayDate) return;
+      var available = getAvailableMealTypes(state.currentDayDate, null);
+      if (available.length === 0) {
+        toast('아침/점심/저녁이 모두 등록됐어요');
+        return;
+      }
+      closeModal('day-modal');
+      // 모달 닫히는 애니메이션 끝나고 새 모달 열기
+      setTimeout(function () { openMealModal(null, state.currentDayDate); }, 220);
+    });
+    $('day-photo-add-btn').addEventListener('click', function () {
+      $('photo-input').click();
+    });
+    $('day-photo-delete-btn').addEventListener('click', onPhotoDelete);
+    $('day-photo-box').addEventListener('click', function (e) {
+      // 사진이 있을 때만 풀스크린 뷰어 띄움
+      var img = $('day-photo-box').querySelector('img');
+      if (img && img.src) openPhotoViewer(img.src);
+    });
+    $('photo-input').addEventListener('change', onPhotoSelected);
+
+    // 사진 풀스크린 뷰어 닫기
+    document.addEventListener('click', function (e) {
+      if (e.target.matches('[data-close-viewer]') || e.target.id === 'photo-viewer') {
+        $('photo-viewer').classList.remove('open');
+      }
+    });
+  }
+
+  function shiftMealsMonth(delta) {
+    var d = new Date(state.meals.year, state.meals.month - 1 + delta, 1);
+    state.meals.year = d.getFullYear();
+    state.meals.month = d.getMonth() + 1;
+    refreshMeals();
+  }
+
+  function loadMealsMonth(year, month) {
+    var key = monthKey(year, month);
+    if (state.meals.monthsCache[key]) {
+      return Promise.resolve(state.meals.monthsCache[key]);
+    }
+    if (state.meals.pendingMonths[key]) {
+      return new Promise(function (resolve, reject) {
+        var tries = 0;
+        var t = setInterval(function () {
+          if (state.meals.monthsCache[key]) {
+            clearInterval(t); resolve(state.meals.monthsCache[key]);
+          } else if (!state.meals.pendingMonths[key] || ++tries > 50) {
+            clearInterval(t); reject(new Error('요청 실패'));
+          }
+        }, 100);
+      });
+    }
+    state.meals.pendingMonths[key] = true;
+    return call('listMeals', year, month).then(function (res) {
+      var data = {
+        meals: res.meals || [],
+        totalPrice: res.totalPrice || 0,
+        photoDates: res.photoDates || [],
+      };
+      state.meals.monthsCache[key] = data;
+      delete state.meals.pendingMonths[key];
+
+      // 사진 백그라운드 프리페치 — 사용자가 그 날짜 모달 열기 전에 미리 캐시
+      if (data.photoDates.length > 0) {
+        setTimeout(function () { prefetchMonthPhotos(data.photoDates); }, 200);
+      }
+      return data;
+    }).catch(function (err) {
+      delete state.meals.pendingMonths[key];
+      throw err;
+    });
+  }
+
+  /**
+   * 한 달치 사진을 5장씩 묶어서 백그라운드 캐시.
+   * - 이미 캐시에 있거나 다른 fetch 가 진행 중이면 스킵
+   * - 응답 도착 시 사용자가 보고 있는 모달이 해당 날짜면 즉시 갱신
+   */
+  function prefetchMonthPhotos(dates) {
+    if (!dates || !dates.length) return;
+    state.photoFetching = state.photoFetching || {};
+
+    var todo = dates.filter(function (d) {
+      return !state.photoCache[d] && !state.photoFetching[d];
+    });
+    if (todo.length === 0) return;
+
+    var BATCH = 5;
+
+    function processBatch() {
+      if (todo.length === 0) return;
+      var batch = todo.splice(0, BATCH);
+      batch.forEach(function (d) { state.photoFetching[d] = true; });
+
+      call('getPhotosBatch', batch).then(function (res) {
+        var got = res || {};
+        Object.keys(got).forEach(function (date) {
+          // 낙관적 업로드로 이미 캐시에 들어간 경우 덮어쓰지 않음.
+          // 또한 그 사이에 사용자가 사진을 지웠으면(photoDates 에서 빠짐) 다시 채우지 않음.
+          if (state.photoCache[date]) return;
+          if ((state.meals.photoDates || []).indexOf(date) === -1) return;
+          state.photoCache[date] = got[date];
+        });
+        batch.forEach(function (d) { delete state.photoFetching[d]; });
+
+        // 사용자가 보고 있는 day-modal 의 사진이 방금 도착했으면 즉시 갱신
+        if (state.currentDayDate && got[state.currentDayDate] &&
+            $('day-modal').classList.contains('open')) {
+          renderDayPhoto(state.currentDayDate);
+        }
+
+        if (todo.length > 0) setTimeout(processBatch, 100);
+      }).catch(function () {
+        batch.forEach(function (d) { delete state.photoFetching[d]; });
+        if (todo.length > 0) setTimeout(processBatch, 500);
+      });
+    }
+
+    processBatch();
+  }
+
+  function refreshMeals() {
+    var year = state.meals.year, month = state.meals.month;
+    var key = monthKey(year, month);
+    $('meals-month-label').textContent = year + '년 ' + month + '월';
+
+    // 캐시 히트 — 즉시 렌더
+    if (state.meals.monthsCache[key]) {
+      var data = state.meals.monthsCache[key];
+      state.meals.meals = data.meals;
+      state.meals.totalPrice = data.totalPrice;
+      state.meals.photoDates = data.photoDates || [];
+      renderCalendar();
+      prefetchAdjacentMealsMonths();
+      return;
+    }
+
+    // 캐시 미스 — 로딩 표시
+    $('calendar-grid').innerHTML = '';
+    $('meals-total').textContent = fmtKRW(0);
+    $('meals-meta').textContent = '불러오는 중…';
+    state.meals.loading = true;
+
+    loadMealsMonth(year, month).then(function (data) {
+      state.meals.loading = false;
+      if (state.meals.year !== year || state.meals.month !== month) return;
+      state.meals.meals = data.meals;
+      state.meals.totalPrice = data.totalPrice;
+      state.meals.photoDates = data.photoDates || [];
+      renderCalendar();
+      prefetchAdjacentMealsMonths();
+    }).catch(function (err) {
+      state.meals.loading = false;
+      if (state.meals.year !== year || state.meals.month !== month) return;
+      $('meals-meta').textContent = '—';
+      $('calendar-grid').innerHTML =
+        '<div class="empty-state" style="grid-column:1/-1;"><span class="emoji">⚠️</span>' +
+        escapeHtml(err.message) + '</div>';
+    });
+  }
+
+  function prefetchAdjacentMealsMonths() {
+    var year = state.meals.year, month = state.meals.month;
+    [-1, 1].forEach(function (delta) {
+      var d = new Date(year, month - 1 + delta, 1);
+      var y = d.getFullYear(), m = d.getMonth() + 1;
+      var key = monthKey(y, m);
+      if (state.meals.monthsCache[key] || state.meals.pendingMonths[key]) return;
+      loadMealsMonth(y, m).catch(function () {});
+    });
+  }
+
+  // 초기 프리페치 (탭 열기 전에 미리 당겨놓기)
+  function prefetchMealsMonth() {
+    var year = state.meals.year, month = state.meals.month;
+    var key = monthKey(year, month);
+    if (state.meals.monthsCache[key] || state.meals.pendingMonths[key]) return;
+    loadMealsMonth(year, month).catch(function () {});
+  }
+
+  function invalidateMealsCache() {
+    state.meals.monthsCache = {};
+    state.meals.pendingMonths = {};
+  }
+
+  function renderCalendar() {
+    $('meals-total').textContent = fmtKRW(state.meals.totalPrice);
+    var year = state.meals.year;
+    var month = state.meals.month;
+    var firstDow = new Date(year, month - 1, 1).getDay();
+    var daysInMonth = new Date(year, month, 0).getDate();
+    var todayStr = todayYMD();
+
+    var mealsByDate = {};
+    state.meals.meals.forEach(function (m) {
+      if (!mealsByDate[m.date]) mealsByDate[m.date] = [];
+      mealsByDate[m.date].push(m);
+    });
+    // 각 날짜별로 식사구분 순(아침→점심→저녁)으로 정렬
+    Object.keys(mealsByDate).forEach(function (d) {
+      mealsByDate[d].sort(function (a, b) {
+        var oa = MEAL_TYPE_ORDER[a.mealType];
+        var ob = MEAL_TYPE_ORDER[b.mealType];
+        if (oa == null) oa = 99;
+        if (ob == null) ob = 99;
+        if (oa !== ob) return oa - ob;
+        return (a.createdAt || '') < (b.createdAt || '') ? -1 : 1;
+      });
+    });
+
+    var photoDateSet = {};
+    (state.meals.photoDates || []).forEach(function (d) { photoDateSet[d] = true; });
+
+    var daysRecorded = Object.keys(mealsByDate).length;
+    if (daysRecorded > 0) {
+      var avg = Math.round(state.meals.totalPrice / daysRecorded);
+      $('meals-meta').innerHTML =
+        '<strong>' + daysRecorded + '</strong>일 기록 · 평균 <strong>' + fmtKRW(avg) + '</strong>';
+    } else {
+      $('meals-meta').textContent = '아직 기록이 없어요';
+    }
+
+    var cells = [];
+    for (var i = 0; i < firstDow; i++) {
+      cells.push('<div class="day-cell empty"></div>');
+    }
+    for (var day = 1; day <= daysInMonth; day++) {
+      var dateStr = year + '-' + pad2(month) + '-' + pad2(day);
+      var dow = (firstDow + day - 1) % 7;
+      var cls = 'day-cell';
+      if (dateStr === todayStr) cls += ' today';
+      if (dow === 0) cls += ' sun';
+      if (dow === 6) cls += ' sat';
+
+      var dayMeals = mealsByDate[dateStr] || [];
+      // 모든 메뉴를 한 줄에 하나씩, 식사구분별 색상으로 표시
+      var pills = dayMeals.map(function (m) {
+        var t = m.mealType || '저녁';
+        return '<div class="meal-pill" data-type="' + escapeHtml(t) +
+          '" title="' + escapeHtml(t + ' · ' + m.menu) + '">' +
+          escapeHtml(m.menu) + '</div>';
+      }).join('');
+
+      var photoDot = photoDateSet[dateStr] ? '<div class="photo-dot"></div>' : '';
+
+      cells.push(
+        '<div class="' + cls + '" data-date="' + dateStr + '">' +
+          '<div class="day-num">' + day + '</div>' +
+          photoDot +
+          pills +
+        '</div>'
+      );
+    }
+    $('calendar-grid').innerHTML = cells.join('');
+
+    $('calendar-grid').querySelectorAll('.day-cell[data-date]').forEach(function (cell) {
+      cell.addEventListener('click', function () {
+        var date = cell.getAttribute('data-date');
+        openDayModal(date);
+      });
+    });
+  }
+
+  /**
+   * 주어진 날짜에 아직 등록되지 않은 식사구분 목록 반환.
+   * excludeId 가 주어지면 해당 식단(자기 자신)은 무시 — 수정 모달에서 자기 타입을 후보에 남기기 위함.
+   */
+  function getAvailableMealTypes(date, excludeId) {
+    var taken = {};
+    state.meals.meals.forEach(function (m) {
+      if (m.date !== date) return;
+      if (excludeId && m.id === excludeId) return;
+      taken[m.mealType] = true;
+    });
+    return bootstrap.mealTypes.filter(function (t) { return !taken[t]; });
+  }
+
+  function openMealModal(meal, defaultDate) {
+    var date = meal ? meal.date : (defaultDate || todayYMD());
+    var available = getAvailableMealTypes(date, meal ? meal.id : null);
+
+    // 수정 모달이고 현재 타입이 available 에 없으면 (이론상 없어야 하지만 방어적으로) 추가
+    if (meal && available.indexOf(meal.mealType) === -1) {
+      available = available.concat([meal.mealType]);
+    }
+    // 아침→점심→저녁 순서 유지
+    available.sort(function (a, b) {
+      return (MEAL_TYPE_ORDER[a] == null ? 99 : MEAL_TYPE_ORDER[a]) -
+             (MEAL_TYPE_ORDER[b] == null ? 99 : MEAL_TYPE_ORDER[b]);
+    });
+
+    var typeSel = $('meal-type');
+    typeSel.innerHTML = '';
+    available.forEach(function (t) {
+      var o = document.createElement('option');
+      o.value = t; o.textContent = t;
+      typeSel.appendChild(o);
+    });
+
+    $('meal-id').value = meal ? meal.id : '';
+    $('meal-modal-title').textContent = meal ? '식단 수정' : '새 식단';
+    $('meal-date').value = date;
+    $('meal-type').value = meal ? meal.mealType : (available[0] || '');
+    $('meal-menu').value = meal ? meal.menu : '';
+    $('meal-price').value = meal ? meal.price : '';
+    $('meal-note').value = meal ? meal.note : '';
+    $('meal-delete-btn').style.display = meal ? 'inline-flex' : 'none';
+    openModal('meal-modal');
+    setTimeout(function () { $('meal-menu').focus(); }, 150);
+  }
+
+  function onMealSubmit(e) {
+    e.preventDefault();
+    var id = $('meal-id').value;
+    var data = {
+      date:     $('meal-date').value,
+      mealType: $('meal-type').value,
+      menu:     $('meal-menu').value,
+      price:    Number($('meal-price').value) || 0,
+      note:     $('meal-note').value,
+    };
+    var btn = $('meal-save-btn');
+    btn.disabled = true;
+    var p = id ? call('updateMeal', id, data) : call('addMeal', data);
+    p.then(function () {
+      closeModal('meal-modal');
+      toast(id ? '수정됐어요' : '추가됐어요');
+      invalidateMealsCache();
+      refreshMeals();
+    }).catch(function (err) {
+      toast(err.message, true);
+    }).then(function () { btn.disabled = false; });
+  }
+
+  function onMealDelete() {
+    var id = $('meal-id').value;
+    if (!id) return;
+    if (!confirm('이 식단을 삭제할까요?')) return;
+    $('meal-delete-btn').disabled = true;
+    call('deleteMeal', id).then(function () {
+      closeModal('meal-modal');
+      toast('삭제됐어요');
+      invalidateMealsCache();
+      refreshMeals();
+    }).catch(function (err) {
+      toast(err.message, true);
+    }).then(function () { $('meal-delete-btn').disabled = false; });
+  }
+
+  // ═════════════════════════════════════════════════════════
+  // 날짜별 상세 모달 (식단 + 사진 허브)
+  // ═════════════════════════════════════════════════════════
+  function openDayModal(date) {
+    state.currentDayDate = date;
+
+    // 헤더 — "M월 D일 (요일)"
+    var d = parseYMD(date);
+    var title = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' +
+      '(' + DOW_NAMES[d.getDay()] + ')';
+    $('day-modal-title').textContent = title;
+
+    renderDayMeals(date);
+    renderDayPhoto(date);
+
+    // 식단 추가 버튼 — 모든 식사구분이 등록됐으면 비활성 표시
+    var available = getAvailableMealTypes(date, null);
+    var addBtn = $('day-meal-add-btn');
+    if (available.length === 0) {
+      addBtn.textContent = '모두 등록됨';
+      addBtn.style.opacity = '0.55';
+    } else {
+      addBtn.textContent = '＋ 식단 추가';
+      addBtn.style.opacity = '';
+    }
+
+    openModal('day-modal');
+  }
+
+  function renderDayMeals(date) {
+    var meals = state.meals.meals.filter(function (m) { return m.date === date; });
+    meals.sort(function (a, b) {
+      var oa = MEAL_TYPE_ORDER[a.mealType];
+      var ob = MEAL_TYPE_ORDER[b.mealType];
+      if (oa == null) oa = 99;
+      if (ob == null) ob = 99;
+      if (oa !== ob) return oa - ob;
+      return (a.createdAt || '') < (b.createdAt || '') ? -1 : 1;
+    });
+
+    var box = $('day-meal-list');
+    if (meals.length === 0) {
+      box.innerHTML = '<div class="day-meal-empty">아직 등록된 식단이 없어요</div>';
+      return;
+    }
+
+    box.innerHTML = meals.map(function (m) {
+      var t = m.mealType || '저녁';
+      var priceHtml = m.price > 0
+        ? '<div class="day-meal-price">' + fmtKRW(m.price) + '</div>'
+        : '<div class="day-meal-price"> </div>';
+      return '<div class="day-meal-item" data-id="' + escapeHtml(m.id) + '">' +
+        '<span class="day-meal-type" data-type="' + escapeHtml(t) + '">' + escapeHtml(t) + '</span>' +
+        '<div class="day-meal-menu">' + escapeHtml(m.menu) + '</div>' +
+        priceHtml +
+      '</div>';
+    }).join('');
+
+    box.querySelectorAll('.day-meal-item').forEach(function (el) {
+      el.addEventListener('click', function () {
+        var id = el.getAttribute('data-id');
+        var meal = state.meals.meals.find(function (m) { return m.id === id; });
+        if (!meal) return;
+        closeModal('day-modal');
+        setTimeout(function () { openMealModal(meal); }, 220);
+      });
+    });
+  }
+
+  function renderDayPhoto(date) {
+    var box = $('day-photo-box');
+    var delBtn = $('day-photo-delete-btn');
+    var addBtn = $('day-photo-add-btn');
+
+    var hasPhoto = (state.meals.photoDates || []).indexOf(date) !== -1;
+
+    if (!hasPhoto) {
+      box.innerHTML =
+        '<div class="day-photo-placeholder">' +
+          '<span class="emoji">🍽️</span>' +
+          '오늘 먹은 음식 사진을 추가해보세요' +
+        '</div>';
+      delBtn.style.display = 'none';
+      addBtn.style.display = '';
+      addBtn.textContent = '＋ 추가';
+      return;
+    }
+
+    // 이미 캐시돼 있으면 즉시 표시
+    if (state.photoCache[date]) {
+      box.innerHTML = '<img src="' + state.photoCache[date] + '" alt="">';
+      delBtn.style.display = '';
+      addBtn.textContent = '＋ 교체';
+      return;
+    }
+
+    // 서버에서 가져오기
+    box.innerHTML = '<div class="day-photo-placeholder">불러오는 중…</div>';
+    call('getPhoto', date).then(function (res) {
+      if (state.currentDayDate !== date) return; // 이미 다른 날짜 보고 있음
+      if (res && res.dataUrl) {
+        state.photoCache[date] = res.dataUrl;
+        box.innerHTML = '<img src="' + res.dataUrl + '" alt="">';
+        delBtn.style.display = '';
+        addBtn.textContent = '＋ 교체';
+      } else {
+        // 서버가 사진 없음으로 응답 — photoDates 갱신
+        state.meals.photoDates = (state.meals.photoDates || []).filter(function (x) { return x !== date; });
+        renderDayPhoto(date);
+        renderCalendar();
+      }
+    }).catch(function (err) {
+      if (state.currentDayDate !== date) return;
+      box.innerHTML = '<div class="day-photo-placeholder">사진을 불러올 수 없어요</div>';
+    });
+  }
+
+  function onPhotoSelected(e) {
+    var file = e.target.files && e.target.files[0];
+    e.target.value = ''; // 같은 파일 다시 선택 가능하도록
+    if (!file) return;
+    if (!state.currentDayDate) return;
+
+    if (!/^image\//.test(file.type)) {
+      toast('이미지 파일만 올릴 수 있어요', true);
+      return;
+    }
+
+    var date = state.currentDayDate;
+    var box = $('day-photo-box');
+    box.innerHTML = '<div class="day-photo-placeholder">사진 처리 중…</div>';
+
+    // 1024px / q=0.65 — 모바일 화면 보기엔 충분하면서 전송량/디코드 시간을 줄임
+    compressImage(file, 1024, 0.65).then(function (dataUrl) {
+      // ── 낙관적 UI: 서버 응답 기다리지 않고 즉시 보여주기 ──
+      var key = monthKey(state.meals.year, state.meals.month);
+      var prevCached = state.photoCache[date];                            // 롤백용
+      var prevHadPhoto = (state.meals.photoDates || []).indexOf(date) !== -1;
+
+      state.photoCache[date] = dataUrl;
+      if (!prevHadPhoto) {
+        state.meals.photoDates = (state.meals.photoDates || []).concat([date]);
+      }
+      if (state.meals.monthsCache[key]) {
+        var cached = state.meals.monthsCache[key];
+        if ((cached.photoDates || []).indexOf(date) === -1) {
+          cached.photoDates = (cached.photoDates || []).concat([date]);
+        }
+      }
+      renderDayPhoto(date);
+      renderCalendar();
+      toast('업로드 중…');
+
+      // ── 백그라운드로 서버에 저장 ──
+      return call('addPhoto', { date: date, dataUrl: dataUrl }).then(function () {
+        toast('사진이 저장됐어요');
+      }).catch(function (err) {
+        // 실패 → 롤백
+        if (prevCached) {
+          state.photoCache[date] = prevCached;
+        } else {
+          delete state.photoCache[date];
+        }
+        if (!prevHadPhoto) {
+          state.meals.photoDates = (state.meals.photoDates || []).filter(function (x) { return x !== date; });
+          if (state.meals.monthsCache[key]) {
+            var c = state.meals.monthsCache[key];
+            c.photoDates = (c.photoDates || []).filter(function (x) { return x !== date; });
+          }
+        }
+        renderDayPhoto(date);
+        renderCalendar();
+        toast('업로드 실패: ' + (err.message || ''), true);
+      });
+    }).catch(function (err) {
+      toast('사진 처리 실패: ' + (err.message || ''), true);
+      renderDayPhoto(date);
+    });
+  }
+
+  function onPhotoDelete() {
+    var date = state.currentDayDate;
+    if (!date) return;
+    if (!confirm('이 날짜의 사진을 삭제할까요?')) return;
+    $('day-photo-delete-btn').disabled = true;
+    call('deletePhoto', date).then(function () {
+      delete state.photoCache[date];
+      state.meals.photoDates = (state.meals.photoDates || []).filter(function (x) { return x !== date; });
+      var key = monthKey(state.meals.year, state.meals.month);
+      if (state.meals.monthsCache[key]) {
+        var cached = state.meals.monthsCache[key];
+        cached.photoDates = (cached.photoDates || []).filter(function (x) { return x !== date; });
+      }
+      renderDayPhoto(date);
+      renderCalendar();
+      toast('삭제됐어요');
+    }).catch(function (err) {
+      toast(err.message, true);
+    }).then(function () { $('day-photo-delete-btn').disabled = false; });
+  }
+
+  function openPhotoViewer(src) {
+    $('photo-viewer-img').src = src;
+    $('photo-viewer').classList.add('open');
+  }
+
+  // 클라이언트 사이드 이미지 압축 (Canvas → JPEG dataURL)
+  function compressImage(file, maxSize, quality) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onerror = function () { reject(new Error('파일을 읽을 수 없어요')); };
+      reader.onload = function () {
+        var img = new Image();
+        img.onerror = function () { reject(new Error('이미지를 디코드할 수 없어요')); };
+        img.onload = function () {
+          var w = img.width, h = img.height;
+          if (w > maxSize || h > maxSize) {
+            if (w >= h) { h = Math.round(h * maxSize / w); w = maxSize; }
+            else        { w = Math.round(w * maxSize / h); h = maxSize; }
+          }
+          var canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          var ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          try {
+            var dataUrl = canvas.toDataURL('image/jpeg', quality);
+            resolve(dataUrl);
+          } catch (e) {
+            reject(new Error('이미지 변환 실패'));
+          }
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // ═════════════════════════════════════════════════════════
+  // 당겨서 새로고침 (Pull-to-Refresh)
+  // ═════════════════════════════════════════════════════════
+  function pullToRefresh() {
+    // 현재 활성 탭의 데이터를 서버에서 다시 받아와 렌더.
+    if (state.tab === 'budget') {
+      var year = state.budget.year, month = state.budget.month;
+      invalidateBudgetCache();
+      return loadBudgetMonth(year, month).then(function (data) {
+        if (state.budget.year !== year || state.budget.month !== month) return;
+        state.budget.transactions = data.transactions;
+        state.budget.summary = data.summary;
+        renderBudgetSummary();
+        renderBudgetList();
+      });
+    } else {
+      var y = state.meals.year, m = state.meals.month;
+      invalidateMealsCache();
+      // 사진 dataURL 캐시도 비워서 다음 사진 조회는 최신 가져오게
+      state.photoCache = {};
+      return loadMealsMonth(y, m).then(function (data) {
+        if (state.meals.year !== y || state.meals.month !== m) return;
+        state.meals.meals = data.meals;
+        state.meals.totalPrice = data.totalPrice;
+        state.meals.photoDates = data.photoDates || [];
+        renderCalendar();
+      });
+    }
+  }
+
+  function setupPullToRefresh() {
+    var indicator = $('ptr-indicator');
+    var arrow = $('ptr-arrow');
+    var text = $('ptr-text');
+    var PTR_THRESHOLD = 70;   // 세로 당김 → 새로고침 트리거
+    var PTR_MAX      = 110;
+    var PTR_HEIGHT   = 50;
+    var SWIPE_THRESHOLD = 60; // 가로 스와이프 → 월 이동 트리거
+    var LOCK_PX = 10;         // 방향 결정까지 허용 이동 픽셀
+
+    var startX = 0, startY = 0;
+    var gestureType = null;   // null | 'ptr' | 'swipe' | 'none'
+    var pulling = false;
+    var refreshing = false;
+    var currentPull = 0;
+
+    function isAnyModalOpen() {
+      return !!document.querySelector(
+        '.modal-backdrop.open, .photo-viewer.open, .month-picker-backdrop.open'
+      );
+    }
+    function getScrollTop() {
+      return window.pageYOffset ||
+             document.documentElement.scrollTop ||
+             document.body.scrollTop || 0;
+    }
+    function setIndicator(pullPx) {
+      var ty = Math.min(pullPx - PTR_HEIGHT, 0);
+      indicator.style.transform = 'translateY(' + ty + 'px)';
+    }
+    function resetPtr() {
+      indicator.classList.add('snap');
+      indicator.style.transform = '';
+      arrow.classList.remove('flip', 'spin');
+      text.textContent = '당겨서 새로고침';
+      currentPull = 0;
+      setTimeout(function () {
+        indicator.classList.remove('snap');
+        refreshing = false;
+      }, 280);
+    }
+
+    document.addEventListener('touchstart', function (e) {
+      if (refreshing || isAnyModalOpen()) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      gestureType = null;
+      pulling = false;
+      indicator.classList.remove('snap');
+    }, { passive: true });
+
+    document.addEventListener('touchmove', function (e) {
+      if (refreshing || isAnyModalOpen()) return;
+
+      var dx = e.touches[0].clientX - startX;
+      var dy = e.touches[0].clientY - startY;
+
+      // 방향이 결정되지 않았으면 LOCK_PX 이상 움직인 후 방향 결정
+      if (gestureType === null) {
+        if (Math.abs(dx) < LOCK_PX && Math.abs(dy) < LOCK_PX) return;
+        if (Math.abs(dx) > Math.abs(dy)) {
+          gestureType = 'swipe';
+        } else if (dy > 0 && getScrollTop() === 0) {
+          gestureType = 'ptr';
+          pulling = true;
+        } else {
+          gestureType = 'none';
+        }
+        return;
+      }
+
+      if (gestureType === 'ptr') {
+        if (dy <= 0) { pulling = false; resetPtr(); gestureType = 'none'; return; }
+        currentPull = Math.min(dy * 0.5, PTR_MAX);
+        setIndicator(currentPull);
+        if (currentPull >= PTR_THRESHOLD) {
+          arrow.classList.add('flip');
+          text.textContent = '놓으면 새로고침';
+        } else {
+          arrow.classList.remove('flip');
+          text.textContent = '당겨서 새로고침';
+        }
+      }
+      if (gestureType === 'swipe') {
+        // 손가락을 따라 뷰가 살짝 따라옴 (0.35배 감속, 최대 ±70px)
+        var view = $('view-' + state.tab);
+        var clamped = Math.max(-70, Math.min(70, dx * 0.35));
+        view.style.transition = 'none';
+        view.style.transform = 'translateX(' + clamped + 'px)';
+      }
+    }, { passive: true });
+
+    document.addEventListener('touchend', function (e) {
+      if (refreshing) return;
+
+      if (gestureType === 'swipe') {
+        var dx = e.changedTouches[0].clientX - startX;
+        var capturedTab = state.tab;
+        var view = $('view-' + capturedTab);
+
+        if (Math.abs(dx) >= SWIPE_THRESHOLD && !isAnyModalOpen()) {
+          // 슬라이드 아웃 → 월 변경 → 슬라이드 인
+          var delta    = dx < 0 ? 1 : -1; // 다음 달(-1) / 이전 달(+1)
+          var outX     = dx < 0 ? -130 : 130;
+          var inX      = dx < 0 ?  130 : -130;
+
+          // 1) 슬라이드 아웃
+          view.style.transition = 'transform 0.18s ease-in, opacity 0.18s ease-in';
+          view.style.transform  = 'translateX(' + outX + 'px)';
+          view.style.opacity    = '0';
+
+          setTimeout(function () {
+            // 2) 월 변경 (레이블 + 데이터 갱신)
+            if (capturedTab === 'budget') shiftBudgetMonth(delta);
+            else                          shiftMealsMonth(delta);
+
+            // 3) 반대편에 즉시 배치 (transition 없이)
+            view.style.transition = 'none';
+            view.style.transform  = 'translateX(' + inX + 'px)';
+            view.style.opacity    = '0';
+
+            // 4) 슬라이드 인 (두 번 RAF → 브라우저가 레이아웃 확정 후 시작)
+            requestAnimationFrame(function () {
+              requestAnimationFrame(function () {
+                view.style.transition = 'transform 0.22s ease-out, opacity 0.22s ease-out';
+                view.style.transform  = '';
+                view.style.opacity    = '';
+                setTimeout(function () { view.style.transition = ''; }, 230);
+              });
+            });
+          }, 190);
+
+        } else {
+          // 임계값 미달 → 제자리로 스냅백
+          view.style.transition = 'transform 0.18s ease-out';
+          view.style.transform  = '';
+          setTimeout(function () { view.style.transition = ''; }, 190);
+        }
+        gestureType = null;
+        return;
+      }
+
+      if (!pulling) { gestureType = null; return; }
+      pulling = false;
+
+      if (currentPull < PTR_THRESHOLD) { resetPtr(); gestureType = null; return; }
+
+      // 새로고침 트리거
+      refreshing = true;
+      indicator.classList.add('snap');
+      indicator.style.transform = 'translateY(0)';
+      arrow.classList.remove('flip');
+      arrow.classList.add('spin');
+      text.textContent = '새로고침 중…';
+
+      pullToRefresh().then(function () {
+        text.textContent = '완료';
+        setTimeout(resetPtr, 400);
+      }).catch(function (err) {
+        text.textContent = (err && err.message) || '실패';
+        toast((err && err.message) || '새로고침 실패', true);
+        setTimeout(resetPtr, 1200);
+      });
+      gestureType = null;
+    });
+
+    // 터치 취소(전화 옴 등) 도 처리
+    document.addEventListener('touchcancel', function () {
+      if (pulling) resetPtr();
+      pulling = false;
+      gestureType = null;
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 월 선택기
+  // ─────────────────────────────────────────────────────────
+  function setupMonthPicker() {
+    var mpYear = new Date().getFullYear();
+    var mpCallback = null;
+    var mpCurrentYear = 0, mpCurrentMonth = 0;
+
+    function render() {
+      $('mp-year-label').textContent = mpYear + '년';
+      var now = new Date();
+      var labels = ['1월','2월','3월','4월','5월','6월','7월','8월','9월','10월','11월','12월'];
+      var html = labels.map(function (label, i) {
+        var m = i + 1;
+        var cls = 'mp-cell';
+        if (mpYear === mpCurrentYear && m === mpCurrentMonth) cls += ' mp-active';
+        else if (mpYear === now.getFullYear() && m === now.getMonth() + 1) cls += ' mp-today';
+        return '<button class="' + cls + '" data-m="' + m + '">' + label + '</button>';
+      }).join('');
+      var grid = $('mp-grid');
+      grid.innerHTML = html;
+      grid.querySelectorAll('.mp-cell').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var m = Number(this.getAttribute('data-m'));
+          close();
+          if (mpCallback) mpCallback(mpYear, m);
+        });
+      });
+    }
+
+    function open(year, month, cb) {
+      mpYear = year; mpCurrentYear = year; mpCurrentMonth = month; mpCallback = cb;
+      render();
+      $('month-picker-backdrop').classList.add('open');
+    }
+    function close() {
+      $('month-picker-backdrop').classList.remove('open');
+    }
+
+    $('month-picker-backdrop').addEventListener('click', function (e) {
+      if (e.target === this) close();
+    });
+    $('mp-prev-year').addEventListener('click', function () { mpYear--; render(); });
+    $('mp-next-year').addEventListener('click', function () { mpYear++; render(); });
+
+    // 월 레이블 클릭 → 선택기 열기
+    $('budget-month-label').addEventListener('click', function () {
+      open(state.budget.year, state.budget.month, function (y, m) {
+        state.budget.year = y; state.budget.month = m;
+        refreshBudget();
+      });
+    });
+    $('meals-month-label').addEventListener('click', function () {
+      open(state.meals.year, state.meals.month, function (y, m) {
+        state.meals.year = y; state.meals.month = m;
+        refreshMeals();
+      });
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────
+  init();
+})();
+</script>
