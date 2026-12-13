@@ -124,10 +124,6 @@
         </div>
         <div class="user-chip" id="user-chip"></div>
       </div>
-      <nav class="tab-nav">
-        <button data-tab="budget" class="active">가계부</button>
-        <button data-tab="meals">식단</button>
-      </nav>
     </header>
 
     <main>
@@ -147,36 +143,18 @@
 
         <div class="action-bar">
           <div class="list-meta" id="budget-count">0건</div>
-          <button class="btn btn-primary" id="budget-add-btn">＋ 새 거래</button>
         </div>
 
         <div id="budget-list"></div>
       </section>
 
-      <!-- ───────────── 식단 뷰 ───────────── -->
-      <section id="view-meals" class="view">
-        <div class="month-nav">
-          <button id="meals-prev" aria-label="이전 달">‹</button>
-          <div class="month-label" id="meals-month-label">—</div>
-          <button id="meals-next" aria-label="다음 달">›</button>
-        </div>
-
-        <div class="meal-hero">
-          <div>
-            <div class="meal-hero-label">이번 달 식비</div>
-            <div class="meal-hero-value" id="meals-total">₩0</div>
-          </div>
-          <div class="meal-hero-meta" id="meals-meta">—</div>
-        </div>
-
-        <div class="calendar">
-          <div class="calendar-header">
-            <div>일</div><div>월</div><div>화</div><div>수</div><div>목</div><div>금</div><div>토</div>
-          </div>
-          <div class="calendar-grid" id="calendar-grid"></div>
-        </div>
-      </section>
     </main>
+
+    <!-- 새 거래 추가: 화면 우측 하단 고정 버튼 (스크롤 위치와 무관하게 항상 표시) -->
+    <button type="button" class="fab" id="budget-add-btn" aria-label="새 거래 추가">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
   </div>
 
   <!-- ───────────── 거래 조회 모달 ───────────── -->
@@ -226,7 +204,7 @@
         <input type="hidden" id="tx-budget" value="0">
         <div class="field">
           <label for="tx-actual">금액 (₩)</label>
-          <input type="number" id="tx-actual" min="0" step="1" placeholder="0" required>
+          <input type="text" id="tx-actual" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="done" placeholder="0" required>
         </div>
         <div class="field">
           <label for="tx-note">비고 (선택)</label>
@@ -235,45 +213,6 @@
         <div class="modal-actions">
           <button type="submit" class="btn btn-primary" id="tx-save-btn">저장</button>
           <button type="button" class="btn btn-secondary" data-close="tx-modal">취소</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- ───────────── 식단 추가/수정 모달 ───────────── -->
-  <div class="modal-backdrop" id="meal-modal">
-    <div class="modal">
-      <div class="modal-handle"></div>
-      <div class="modal-header">
-        <div class="modal-title" id="meal-modal-title">식단</div>
-        <button class="modal-close" data-close="meal-modal">×</button>
-      </div>
-      <form id="meal-form">
-        <input type="hidden" id="meal-id">
-        <div class="field">
-          <label for="meal-date">날짜</label>
-          <input type="date" id="meal-date" required>
-        </div>
-        <div class="field" id="meal-type-field">
-          <label for="meal-type">식사구분</label>
-          <select id="meal-type" required></select>
-        </div>
-        <div class="field">
-          <label for="meal-menu">메뉴</label>
-          <input type="text" id="meal-menu" required maxlength="120" placeholder="예: 김치찌개">
-        </div>
-        <div class="field">
-          <label for="meal-price">금액 (₩)</label>
-          <input type="number" id="meal-price" min="0" step="1" placeholder="0">
-        </div>
-        <div class="field">
-          <label for="meal-note">메모 (선택)</label>
-          <input type="text" id="meal-note" maxlength="500">
-        </div>
-        <div class="modal-actions">
-          <button type="button" class="btn btn-danger" id="meal-delete-btn" style="display:none;">삭제</button>
-          <button type="button" class="btn btn-secondary" data-close="meal-modal">취소</button>
-          <button type="submit" class="btn btn-primary" id="meal-save-btn">저장</button>
         </div>
       </form>
     </div>
@@ -290,51 +229,6 @@
       <div id="chart-modal-body"></div>
     </div>
   </div>
-
-  <!-- ───────────── 날짜별 상세 모달 (식단 + 사진) ───────────── -->
-  <div class="modal-backdrop" id="day-modal">
-    <div class="modal">
-      <div class="modal-handle"></div>
-      <div class="modal-header">
-        <div class="modal-title" id="day-modal-title">—</div>
-        <button class="modal-close" data-close="day-modal">×</button>
-      </div>
-
-      <div class="day-section-block">
-        <div class="day-section-block-title">
-          <span>오늘의 사진</span>
-          <span id="day-photo-actions">
-            <button type="button" class="small-action" id="day-photo-add-btn">＋ 추가</button>
-            <button type="button" class="small-action danger" id="day-photo-delete-btn" style="display:none;">삭제</button>
-          </span>
-        </div>
-        <div class="day-photo" id="day-photo-box">
-          <div class="day-photo-placeholder">
-            <span class="emoji">🍽️</span>
-            오늘 먹은 음식 사진을 추가해보세요
-          </div>
-        </div>
-      </div>
-
-      <div class="day-section-block">
-        <div class="day-section-block-title">
-          <span>식단 기록</span>
-          <button type="button" class="small-action" id="day-meal-add-btn">＋ 식단 추가</button>
-        </div>
-        <div id="day-meal-list" class="day-meal-list"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ───────────── 사진 풀스크린 뷰어 ───────────── -->
-  <div class="photo-viewer" id="photo-viewer">
-    <button class="close" data-close-viewer>×</button>
-    <img id="photo-viewer-img" alt="">
-  </div>
-
-  <!-- 숨겨진 사진 업로드 input.
-       capture 속성을 빼면 iOS 가 "사진 보관함 / 사진 또는 비디오 찍기 / 파일 선택" 을 모두 보여줌. -->
-  <input type="file" id="photo-input" accept="image/*" style="display:none;">
 
   <!-- ───────────── 월 선택기 ───────────── -->
   <div class="month-picker-backdrop" id="month-picker-backdrop">

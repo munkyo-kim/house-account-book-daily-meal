@@ -72,8 +72,6 @@ function getAppBootstrap() {
     members: CONFIG.MEMBERS,
     budgetCategories: BUDGET_CATEGORIES,
     budgetGroupMeta: BUDGET_GROUP_META,
-    mealTypes: MEAL_TYPES,
-    mealTypeMeta: MEAL_TYPE_META,
     currencySymbol: CONFIG.CURRENCY_SYMBOL,
   };
 }
