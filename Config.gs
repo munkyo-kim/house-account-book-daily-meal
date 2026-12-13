@@ -26,14 +26,13 @@ const CONFIG = {
   //     (이 목록으로 되돌리려면 Script Properties 의 USERS_JSON 항목 삭제)
   USERS: [
     { email: 'star52014@gmail.com', nickname: '문교', defaultMember: '문교' },
-    // 가족을 아래 줄처럼 추가:
-    // { email: 'spouse@gmail.com', nickname: '민희', defaultMember: '민희' },
+    { email: 'minhuij71@gmail.com', nickname: '민희', defaultMember: '민희' },
   ],
 
   // ▶ 월간 리포트 수신자 (웹앱 사용자 이메일에 포함된 이메일만 유효)
   REPORT_RECIPIENTS: [
     'star52014@gmail.com',
-    // 'spouse@gmail.com',  // 원하면 추가
+    'minhuij71@gmail.com',
   ],
 
   // ▶ 가계부 기록 시 선택할 구성원 이름
