@@ -2,7 +2,8 @@
  * Auth.gs
  * ─────────────────────────────────────────────────────────────
  * 이메일 화이트리스트 기반 접근 제어.
- * - CONFIG.ALLOWED_EMAILS 에 등록된 구글 계정만 웹앱 사용 가능.
+ * - 사용자 목록(Users.gs: 앱 설정에서 저장한 값, 없으면 CONFIG.USERS)에 등록된
+ *   구글 계정만 웹앱 사용 가능.
  * - 모든 서버 함수 진입점에서 requireAuth_() 를 호출해 검증.
  * ─────────────────────────────────────────────────────────────
  */
@@ -27,10 +28,7 @@ function getCurrentUserEmail_() {
 function isAuthorized_() {
   var email = getCurrentUserEmail_();
   if (!email) return false;
-  var allow = (CONFIG.ALLOWED_EMAILS || []).map(function (e) {
-    return String(e).toLowerCase().trim();
-  });
-  return allow.indexOf(email) !== -1;
+  return findUser_(email) !== null;
 }
 
 /**
@@ -53,13 +51,14 @@ function requireAuth_() {
  */
 function getAppBootstrap() {
   var email = getCurrentUserEmail_();
-  var authorized = isAuthorized_();
+  var me = findUser_(email);
+  var contact = (getAllowedEmails_()[0]) || '';
 
-  if (!authorized) {
+  if (!me) {
     return {
       authorized: false,
       email: email,
-      allowedContact: (CONFIG.ALLOWED_EMAILS || [])[0] || '',
+      allowedContact: contact,
       appTitle: CONFIG.APP_TITLE,
     };
   }
@@ -67,7 +66,9 @@ function getAppBootstrap() {
   return {
     authorized: true,
     email: email,
-    allowedContact: (CONFIG.ALLOWED_EMAILS || [])[0] || '',
+    nickname: me.nickname,            // 우측 상단에 이메일 대신 표시
+    defaultMember: me.defaultMember,  // 새 거래 입력 시 구성원 기본값
+    allowedContact: contact,
     appTitle: CONFIG.APP_TITLE,
     members: CONFIG.MEMBERS,
     budgetCategories: BUDGET_CATEGORIES,

@@ -25,7 +25,6 @@
 | --- | --- |
 | `ENV` | `test` |
 | `BUDGET_SPREADSHEET_ID` | 테스트용 가계부 사본 ID |
-| `ALLOWED_EMAILS` | (선택) 쉼표 구분. 비우면 Config.gs 기본값 사용 |
 | `REPORT_RECIPIENTS` | (선택) 월간 리포트 테스트 시 받을 이메일 |
 
 > 🛡️ `ENV=test` 인데 시트 ID 가 없으면 **실행이 즉시 중단**된다. (운영 시트에 실수로 쓰는 것을 방지)
@@ -40,3 +39,6 @@
 - 운영 프로젝트의 Script Properties 는 비워 둔다. → 기존과 동일하게 동작.
 - 테스트 시트는 필요할 때 운영 시트를 다시 복사해서 갈아끼우면 된다. 이때 Script Properties 의 ID 만 바꾸면 된다.
 - 식단 기능은 제거되었다. 예전에 만든 테스트 프로젝트에 `MEALS_SPREADSHEET_ID` 속성이 남아 있어도 코드에서 읽지 않으므로 무시된다. (지워도 됨)
+- **사용자 설정(이메일/닉네임/기본 구성원)은 프로젝트마다 따로 저장**된다. (Script Properties 의 `USERS_JSON`)
+  테스트 페이지에서 바꿔도 운영에는 영향이 없고, 반대도 마찬가지다.
+  저장된 값이 없으면 `Config.gs` 의 `USERS` 가 쓰이므로, 예전에 `ALLOWED_EMAILS` 속성을 넣어 두었다면 더 이상 쓰이지 않는다. (지워도 됨)
