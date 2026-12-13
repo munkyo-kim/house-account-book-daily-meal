@@ -37,7 +37,7 @@ function getPhotosFolder_() {
     }
   }
 
-  var folder = DriveApp.createFolder(PHOTOS_FOLDER_NAME);
+  var folder = DriveApp.createFolder(PHOTOS_FOLDER_NAME + (CONFIG.ENV === 'test' ? ' (TEST)' : ''));
 
   // 가족 이메일 전원에게 편집자 권한 공유
   var emails = CONFIG.ALLOWED_EMAILS || [];
