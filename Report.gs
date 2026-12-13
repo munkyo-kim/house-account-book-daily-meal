@@ -12,7 +12,7 @@
  *   - 시간: 오전 8시 ~ 오전 9시
  *
  * 수신자 설정: Config.gs 의 REPORT_RECIPIENTS 배열 수정.
- *   ALLOWED_EMAILS 에 포함된 이메일만 발송됨.
+ *   웹앱 사용자(Users.gs)로 등록된 이메일만 발송됨.
  * ─────────────────────────────────────────────────────────────
  */
 
@@ -20,9 +20,7 @@
 // 수신자 검증
 // ─────────────────────────────────────────────────────────
 function getReportRecipients_() {
-  var allowed = (CONFIG.ALLOWED_EMAILS || []).map(function (e) {
-    return String(e).toLowerCase().trim();
-  });
+  var allowed = getAllowedEmails_();
   return (CONFIG.REPORT_RECIPIENTS || []).filter(function (e) {
     return allowed.indexOf(String(e).toLowerCase().trim()) !== -1;
   });
@@ -34,7 +32,7 @@ function getReportRecipients_() {
 function sendMonthlyReport() {
   var recipients = getReportRecipients_();
   if (recipients.length === 0) {
-    Logger.log('[Report] REPORT_RECIPIENTS 가 비어 있거나 ALLOWED_EMAILS 에 없습니다.');
+    Logger.log('[Report] REPORT_RECIPIENTS 가 비어 있거나 웹앱 사용자에 없습니다.');
     return;
   }
 
@@ -459,7 +457,7 @@ function buildReportHtml_(rYear, rMonth, cur, prev, m2, prevInfo, m2Info) {
   '<div style="padding:14px 28px 18px;border-top:1px solid ' + C.border + ';text-align:center;">' +
     '<p style="font-size:11px;color:' + C.muted + ';line-height:1.6;margin:0;">' +
       '미니뭉교 가계부 자동 리포트 · Google Apps Script<br>' +
-      '문의: ' + ((CONFIG.ALLOWED_EMAILS || [])[0] || '') +
+      '문의: ' + (getAllowedEmails_()[0] || '') +
     '</p>' +
   '</div>' +
 

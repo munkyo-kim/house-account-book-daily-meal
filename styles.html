@@ -91,8 +91,59 @@
     background: var(--surface); border-radius: 999px;
     border: 1px solid var(--border-soft);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    max-width: 180px;
+    max-width: 130px; min-width: 0;
   }
+  /* ───────── 헤더 우측 (닉네임 + 설정 버튼) ───────── */
+  .header-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .icon-btn {
+    width: 34px; height: 34px; flex-shrink: 0;
+    display: grid; place-items: center;
+    border-radius: 50%; color: var(--ink-2);
+    background: var(--surface); border: 1px solid var(--border-soft);
+    -webkit-tap-highlight-color: transparent;
+    transition: transform .15s, background .15s;
+  }
+  .icon-btn:hover { background: var(--surface-2); }
+  .icon-btn:active { transform: scale(0.93); }
+
+  /* ───────── 설정 모달 ───────── */
+  .settings-tabs {
+    display: flex; gap: 4px;
+    border-bottom: 1px solid var(--border-soft);
+    margin: -6px 0 16px;
+  }
+  .settings-tabs button {
+    padding: 9px 12px; font-size: 14px; font-weight: 600;
+    color: var(--muted);
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .settings-tabs button.active { color: var(--ink); border-bottom-color: var(--ink); }
+  .settings-hint { font-size: 12.5px; color: var(--muted); line-height: 1.55; margin-bottom: 14px; }
+  .settings-warn { font-size: 12px; color: var(--muted); line-height: 1.55; margin-top: 12px; }
+  .settings-loading { padding: 24px 0; text-align: center; color: var(--muted); font-size: 13px; }
+  .user-card {
+    border: 1px solid var(--border-soft); border-radius: 14px;
+    padding: 12px 12px 4px; margin-bottom: 10px;
+    background: var(--surface-2);
+  }
+  .user-card-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 8px; min-height: 26px;
+  }
+  .user-card-title { font-size: 13px; font-weight: 700; color: var(--ink-2); }
+  .user-card-badge {
+    font-size: 11px; font-weight: 700; color: var(--muted);
+    background: var(--surface); border: 1px solid var(--border-soft);
+    padding: 2px 8px; border-radius: 999px;
+  }
+  .user-del {
+    font-size: 12.5px; font-weight: 600; color: var(--expense);
+    padding: 4px 8px; border-radius: 8px;
+  }
+  .user-del:hover { background: var(--expense-bg); }
+  .user-card input[readonly] { color: var(--muted); background: var(--surface-2); }
+  .settings-add { width: 100%; }
+
   .tab-nav {
     max-width: 720px; margin: 0 auto;
     display: flex; padding: 0 20px; gap: 4px;
@@ -389,110 +440,11 @@
   .tx-amount.income { color: var(--income); }
   .tx-amount.expense { color: var(--ink); }
 
-  /* ───────── 식단 ───────── */
-  .meal-hero {
-    background: var(--surface);
-    border: 1px solid var(--border-soft);
-    border-radius: var(--radius-lg);
-    padding: 18px 20px;
-    margin-bottom: 16px;
-    display: flex; justify-content: space-between; align-items: center;
-    gap: 12px;
-  }
-  .meal-hero-label {
-    font-size: 12px; color: var(--muted); font-weight: 600;
-    letter-spacing: 0.02em;
-  }
-  .meal-hero-value {
-    font-size: 22px; font-weight: 800; letter-spacing: -0.02em;
-    font-variant-numeric: tabular-nums;
-    margin-top: 4px;
-  }
-  .meal-hero-meta {
-    text-align: right; font-size: 12px; color: var(--muted);
-    line-height: 1.6; white-space: nowrap;
-  }
-  .meal-hero-meta strong { color: var(--ink-2); font-weight: 600; }
-
-  .calendar {
-    background: var(--surface);
-    border: 1px solid var(--border-soft);
-    border-radius: var(--radius-lg);
-    overflow: hidden;
-  }
-  .calendar-header {
-    display: grid; grid-template-columns: repeat(7, 1fr);
-    background: var(--surface-2);
-    border-bottom: 1px solid var(--border-soft);
-  }
-  .calendar-header div {
-    padding: 10px 0; text-align: center;
-    font-size: 11px; font-weight: 600;
-    color: var(--muted); letter-spacing: 0.04em;
-  }
-  .calendar-header div:first-child { color: #dc2626; }
-  .calendar-header div:last-child { color: #2563eb; }
-  .calendar-grid {
-    display: grid; grid-template-columns: repeat(7, 1fr);
-  }
-  .day-cell {
-    min-height: 86px; padding: 7px 6px;
-    border-right: 1px solid var(--border-soft);
-    border-bottom: 1px solid var(--border-soft);
-    cursor: pointer;
-    display: flex; flex-direction: column; gap: 3px;
-    position: relative;
-    transition: background .12s;
-  }
-  .day-cell:nth-child(7n) { border-right: none; }
-  .day-cell:hover { background: var(--surface-2); }
-  .day-cell.empty { background: var(--surface-2); cursor: default; opacity: 0.5; }
-  .day-num {
-    font-size: 12px; font-weight: 600; color: var(--ink-2);
-    align-self: flex-start; line-height: 1; padding: 3px 5px;
-  }
-  .day-cell.today .day-num {
-    background: var(--ink); color: #fff;
-    border-radius: 999px; padding: 3px 8px;
-  }
-  .day-cell.sun .day-num { color: #dc2626; }
-  .day-cell.sat .day-num { color: #2563eb; }
-  /* 사진 있음 표시 — 날짜 셀 우상단 색깔 점 */
-  .photo-dot {
-    position: absolute; top: 7px; right: 7px;
-    width: 7px; height: 7px; border-radius: 999px;
-    background: #ef4444;
-    box-shadow: 0 0 0 2px var(--surface);
-  }
-  .meal-pill {
-    background: var(--surface-2);
-    border: 1px solid var(--border-soft);
-    font-size: 10.5px; font-weight: 600;
-    color: var(--ink-2);
-    padding: 3px 6px; border-radius: 5px;
-    line-height: 1.3;
-    /* 메뉴가 길면 자동 줄바꿈 — ellipsis 안 씀 */
-    white-space: normal;
-    overflow-wrap: anywhere;
-    word-break: break-word;
-  }
-  .meal-pill[data-type="아침"] { color: #ca8a04; background: #fef9c3; border-color: #fde68a; }
-  .meal-pill[data-type="점심"] { color: #c2410c; background: #ffedd5; border-color: #fed7aa; }
-  .meal-pill[data-type="저녁"] { color: #0369a1; background: #e0f2fe; border-color: #bae6fd; }
-  .meal-price {
-    font-size: 10px; color: var(--muted);
-    font-variant-numeric: tabular-nums;
-    margin-top: auto; font-weight: 500;
-  }
-
   /* 모바일 컴팩트 */
   @media (max-width: 520px) {
     .category-grid { gap: 8px; }
     .cat-card { padding: 12px; }
     .cat-card-value { font-size: 16px; }
-    .day-cell { min-height: 72px; padding: 5px 3px; gap: 2px; }
-    .meal-pill { font-size: 9.5px; padding: 2px 4px; }
-    .photo-dot { top: 5px; right: 5px; width: 6px; height: 6px; }
     .hero-value { font-size: 28px; }
     .hero-card { padding: 20px 18px; }
     .tx-item { padding: 12px 14px; gap: 10px; }
@@ -562,109 +514,20 @@
   .tx-view-value { font-size: 15px; font-weight: 500; text-align: right; word-break: break-all; margin-left: 12px; }
   .tx-view-amount { font-size: 22px; font-weight: 700; letter-spacing: -0.03em; }
 
-  /* ───────── 날짜별 상세 모달 (식단 + 사진) ───────── */
-  .day-section-block {
-    margin-bottom: 18px;
-  }
-  .day-section-block-title {
-    font-size: 12.5px; font-weight: 600; color: var(--muted);
-    margin-bottom: 8px; letter-spacing: 0.01em;
-    display: flex; align-items: center; justify-content: space-between;
-  }
-  .day-section-block-title .small-action {
-    font-size: 12px; color: var(--ink-2); font-weight: 600;
-    background: var(--surface-2);
-    border: 1px solid var(--border-soft);
-    padding: 5px 10px; border-radius: 999px;
-    cursor: pointer;
-  }
-  .day-section-block-title .small-action:hover { background: var(--ink); color: #fff; border-color: var(--ink); }
-  .day-section-block-title .small-action.danger { color: var(--expense); background: var(--expense-bg); border-color: transparent; }
-  .day-section-block-title .small-action.danger:hover { background: var(--expense); color: #fff; }
-
-  .day-photo {
-    border-radius: var(--radius);
-    overflow: hidden;
-    background: var(--surface-2);
-    border: 1px solid var(--border-soft);
-    aspect-ratio: 4 / 3;
+  /* ───────── 새 거래 버튼 (우측 하단 고정) ───────── */
+  .fab {
+    position: fixed;
+    right: max(calc(16px + env(safe-area-inset-right, 0px)), calc((100vw - 720px) / 2 + 16px));
+    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+    width: 56px; height: 56px; border-radius: 50%;
+    background: var(--ink); color: #fff;
     display: grid; place-items: center;
-    color: var(--muted);
-    font-size: 13px;
-    position: relative;
-    cursor: pointer;
+    box-shadow: 0 6px 18px rgba(24,24,27,0.28), 0 0 0 1px rgba(24,24,27,0.06);
+    z-index: 40;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform .15s, box-shadow .15s;
   }
-  .day-photo img {
-    width: 100%; height: 100%; object-fit: cover; display: block;
-  }
-  .day-photo-placeholder {
-    text-align: center; padding: 20px;
-  }
-  .day-photo-placeholder .emoji {
-    font-size: 28px; display: block; margin-bottom: 6px; opacity: 0.55;
-  }
-
-  .day-meal-list {
-    display: flex; flex-direction: column; gap: 8px;
-  }
-  .day-meal-item {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
-    gap: 10px; align-items: center;
-    padding: 11px 12px;
-    background: var(--surface);
-    border: 1px solid var(--border-soft);
-    border-radius: var(--radius);
-    cursor: pointer;
-    transition: background .1s;
-  }
-  .day-meal-item:hover { background: var(--surface-2); }
-  .day-meal-type {
-    font-size: 11px; font-weight: 700;
-    padding: 3px 8px; border-radius: 999px;
-    letter-spacing: -0.01em;
-  }
-  .day-meal-type[data-type="아침"] { color: #a16207; background: #fef9c3; }
-  .day-meal-type[data-type="점심"] { color: #c2410c; background: #ffedd5; }
-  .day-meal-type[data-type="저녁"] { color: #0369a1; background: #e0f2fe; }
-  .day-meal-menu {
-    font-size: 14px; font-weight: 600;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  .day-meal-price {
-    font-size: 13px; color: var(--muted);
-    font-variant-numeric: tabular-nums; font-weight: 500;
-  }
-  .day-meal-empty {
-    text-align: center; padding: 16px;
-    background: var(--surface-2);
-    border: 1px dashed var(--border);
-    border-radius: var(--radius);
-    color: var(--muted); font-size: 13px;
-  }
-
-  /* 사진 풀스크린 뷰어 */
-  .photo-viewer {
-    position: fixed; inset: 0;
-    background: rgba(0,0,0,0.92);
-    display: none; align-items: center; justify-content: center;
-    z-index: 200;
-    padding: 20px;
-  }
-  .photo-viewer.open { display: flex; }
-  .photo-viewer img {
-    max-width: 100%; max-height: 100%;
-    border-radius: 8px;
-    box-shadow: 0 20px 60px rgba(0,0,0,0.5);
-  }
-  .photo-viewer .close {
-    position: absolute; top: 16px; right: 16px;
-    width: 40px; height: 40px;
-    background: rgba(255,255,255,0.15);
-    color: #fff; border-radius: 999px;
-    font-size: 22px; display: grid; place-items: center;
-    backdrop-filter: blur(10px);
-  }
+  .fab:active { transform: scale(0.92); box-shadow: 0 3px 10px rgba(24,24,27,0.3); }
 
   /* ───────── 빈 상태 / 로딩 ───────── */
   .empty-state {
