@@ -118,6 +118,12 @@
     });
   }
 
+  // 맨 위로 스크롤 (모션 줄이기 설정이면 즉시 이동)
+  function scrollToTop() {
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+  }
+
   // ═════════════════════════════════════════════════════════
   // 가계부 뷰
   // ═════════════════════════════════════════════════════════
@@ -125,6 +131,10 @@
     $('budget-prev').addEventListener('click', function () { shiftBudgetMonth(-1); });
     $('budget-next').addEventListener('click', function () { shiftBudgetMonth(1); });
     $('budget-add-btn').addEventListener('click', function () { openTxModal(null); });
+
+    // 헤더의 '가계부' 탭을 누르면 맨 위로 스크롤
+    var budgetTab = document.querySelector('.tab-nav button[data-tab="budget"]');
+    if (budgetTab) budgetTab.addEventListener('click', scrollToTop);
 
     var memberSel = $('tx-member');
     memberSel.innerHTML = '';
