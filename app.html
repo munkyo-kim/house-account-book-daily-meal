@@ -983,40 +983,135 @@
   // ═════════════════════════════════════════════════════════
   // 차트 모달 (카테고리 카드 클릭 → 도넛 파이 차트)
   // ═════════════════════════════════════════════════════════
-  function openGroupChartModal(group) {
-    var s = state.budget.summary;
-    if (!s) return;
+  // 열려 있는 차트 모달의 상태 (대분류 · 선택된 구성원)
+  var chartModal = { group: '_all', member: 'all' };
 
-    var title, items;
+  // [CHART-AGG-BEGIN] 순수 집계 구간 — tmp/test_chart_member_filter.js 가 이 구간만 떼어 단위 테스트한다.
+  //《전체》도넛에서 대분류를 보여 줄 순서 (수입 → 지출 → 저축 → 투자)
+  var CHART_GROUP_ORDER = ['수입', '지출', '저축', '투자'];
+
+  /**
+   * 차트 모달 도넛 조각을 계산한다.
+   *   group       : '_all'(이번 달 전체 현황) 또는 대분류 이름(수입/지출/저축/투자)
+   *   member      : 'all' 또는 구성원 이름
+   *   txs         : 이번 달 거래 목록 (group 은 서버에서 이미 정규화되어 온다)
+   *   knownGroups : 대분류 목록 (bootstrap.budgetCategories 의 키)
+   * → [{ label, value }]  · 값이 0 인 항목은 빼고, 큰 값부터 정렬
+   */
+  function buildChartItems(group, member, txs, knownGroups) {
+    txs = txs || [];
+    knownGroups = knownGroups || [];
+    var items = [];
 
     if (group === '_all') {
-      // 히어로 카드 → 대분류 전체 비교
-      title = '이번 달 전체 현황';
-      var allGs = allGroups();
-      items = allGs.map(function (g) {
-        return { label: g, value: (s.byGroup[g] && s.byGroup[g].actual) || 0 };
-      }).filter(function (it) { return it.value > 0; });
-    } else {
-      // 카테고리 카드 → 해당 대분류의 세부 항목
-      title = group + ' 상세';
-      items = [];
-      Object.keys(s.byCategory).forEach(function (cat) {
-        var d = s.byCategory[cat];
-        if (d.group === group && d.actual > 0) {
-          items.push({ label: cat, value: d.actual });
-        }
+      // 히어로 카드 → 대분류끼리 비교. 순서는 수입·지출·저축·투자 고정.
+      var groups = CHART_GROUP_ORDER.filter(function (g) {
+        return knownGroups.indexOf(g) !== -1;
+      }).concat(knownGroups.filter(function (g) {
+        return CHART_GROUP_ORDER.indexOf(g) === -1;
+      }));
+
+      var sum = {};
+      groups.forEach(function (g) { sum[g] = 0; });
+      txs.forEach(function (t) {
+        if (member !== 'all' && t.member !== member) return;
+        if (sum[t.group] === undefined) return;   // 알 수 없는 대분류는 무시
+        sum[t.group] += Number(t.actual) || 0;
       });
-      items.sort(function (a, b) { return b.value - a.value; });
+
+      return groups.map(function (g) {
+        return { label: g, value: sum[g] };
+      }).filter(function (it) { return it.value > 0; });
     }
 
-    if (items.length === 0) {
+    // 카테고리 카드 → 해당 대분류 안의 소분류 비교
+    var byCat = {};
+    txs.forEach(function (t) {
+      if (member !== 'all' && t.member !== member) return;
+      if (t.group !== group) return;
+      var v = Number(t.actual) || 0;
+      if (v <= 0) return;
+      byCat[t.category] = (byCat[t.category] || 0) + v;
+    });
+    Object.keys(byCat).forEach(function (cat) {
+      items.push({ label: cat, value: byCat[cat] });
+    });
+    items.sort(function (a, b) { return b.value - a.value; });
+    return items;
+  }
+  // [CHART-AGG-END]
+
+  // 지금 선택된 대분류 · 구성원 기준의 도넛 조각
+  function currentChartItems() {
+    return buildChartItems(
+      chartModal.group, chartModal.member,
+      state.budget.transactions, allGroups()
+    );
+  }
+
+  function openGroupChartModal(group) {
+    if (!state.budget.summary) return;
+
+    // 모달을 새로 열 때는 항상《전체》부터 보여 준다.
+    chartModal.group = group;
+    chartModal.member = 'all';
+
+    //《전체》기준으로 내역이 없으면 예전처럼 모달을 열지 않는다.
+    if (currentChartItems().length === 0) {
       toast('기록된 내역이 없어요');
       return;
     }
 
-    $('chart-modal-title').textContent = title;
-    $('chart-modal-body').innerHTML = buildPieChartHtml(items);
+    $('chart-modal-title').textContent =
+      (group === '_all') ? '이번 달 전체 현황' : group + ' 상세';
+    renderChartModal();
     openModal('chart-modal');
+
+    var modalEl = $('chart-modal').querySelector('.modal');
+    if (modalEl) modalEl.scrollTop = 0;
+  }
+
+  // 모달을 닫지 않고 필터 바 + 차트 영역만 다시 그린다.
+  function renderChartModal() {
+    var items = currentChartItems();
+    renderChartMemberFilter();
+
+    if (items.length === 0) {
+      // 구성원을 바꿨더니 그 구성원의 기록이 없는 경우 — 모달은 그대로 두고 안내만.
+      var who = (chartModal.member === 'all') ? '' : escapeHtml(chartModal.member) + ' 님의 ';
+      $('chart-modal-body').innerHTML =
+        '<div class="empty-state chart-empty-state">' +
+          '<span class="emoji">📊</span>' + who + '기록된 내역이 없어요' +
+          '<div class="chart-empty-hint">다른 구성원이나 전체로 바꿔 보세요.</div>' +
+        '</div>';
+      return;
+    }
+
+    $('chart-modal-body').innerHTML = buildPieChartHtml(items);
+  }
+
+  // 전체 | 문교 | 민희 — 한 번 누르면 바로 전환되는 3버튼 필터
+  function renderChartMemberFilter() {
+    var wrap = $('chart-member-filter');
+    if (!wrap) return;
+
+    var members = ['all'].concat((bootstrap && bootstrap.members) || []);
+    wrap.innerHTML = members.map(function (m) {
+      var active = (chartModal.member === m);
+      return '<button type="button" class="chip' + (active ? ' active' : '') + '"' +
+        ' data-member="' + escapeHtml(m) + '"' +
+        ' aria-pressed="' + (active ? 'true' : 'false') + '">' +
+        escapeHtml(m === 'all' ? '전체' : m) + '</button>';
+    }).join('');
+
+    wrap.querySelectorAll('.chip').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var m = btn.getAttribute('data-member') || 'all';
+        if (m === chartModal.member) return;
+        chartModal.member = m;
+        renderChartModal();
+      });
+    });
   }
 
   function buildPieChartHtml(items) {
