@@ -77,10 +77,15 @@ function getBudgetDataSheet_() {
 function initialSetup() {
   var budgetSheet = getBudgetDataSheet_();
 
+  // 고정지출 자동 등록(매일 오전 6시 · 서울) 트리거 확보 — 이미 있으면 중복 생성 안 함
+  var trigger = ensureRecurringTrigger_();
+
   var msg = [
     '✅ 초기 설정 완료!',
     '',
     '가계부 데이터 시트: ' + budgetSheet.getParent().getName() + ' > ' + budgetSheet.getName(),
+    '',
+    '고정지출 자동 등록: ' + trigger.message,
     '',
     '이제 "배포 > 새 배포" 로 웹앱을 배포하면 됩니다.',
   ].join('\n');

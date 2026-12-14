@@ -68,6 +68,16 @@
   }
   function monthKey(year, month) { return year + '-' + pad2(month); }
 
+  // 과거 대분류('고정지출'/'변동지출')는 '지출' 하나로 합쳐졌다.
+  // 시트의 과거 행은 그대로 두고, 화면에서만 정규화해서 보여 준다. (서버도 같이 정규화함)
+  var LEGACY_GROUPS = { '고정지출': '지출', '변동지출': '지출' };
+  function normGroup(g) {
+    var s = String(g == null ? '' : g).trim();
+    return LEGACY_GROUPS[s] || s;
+  }
+  // 대분류 목록 (수입 / 저축 / 투자 / 지출)
+  function allGroups() { return Object.keys(bootstrap.budgetCategories); }
+
   // 토스트
   var toastTimer = null;
   function toast(msg, isError) {
@@ -208,7 +218,10 @@
     }
     state.budget.pendingMonths[key] = true;
     return call('listTransactions', year, month).then(function (res) {
-      var data = { transactions: res.transactions || [], summary: res.summary || null };
+      var txs = res.transactions || [];
+      // 과거 행의 '고정지출'/'변동지출' → '지출' (화면에서만)
+      txs.forEach(function (t) { if (t) t.group = normGroup(t.group); });
+      var data = { transactions: txs, summary: res.summary || null };
       state.budget.monthsCache[key] = data;
       delete state.budget.pendingMonths[key];
       return data;
@@ -301,7 +314,11 @@
         '</div>' +
       '</div>';
 
-    var groups = ['수입', '저축', '투자', '고정지출', '변동지출'];
+    // 상단 대분류 요약 카드는 2×2 배열: 1행 수입·지출 / 2행 저축·투자
+    var summaryOrder = ['수입', '지출', '저축', '투자'];
+    var knownGroups = allGroups();
+    var groups = summaryOrder.filter(function (g) { return knownGroups.indexOf(g) !== -1; })
+      .concat(knownGroups.filter(function (g) { return summaryOrder.indexOf(g) === -1; }));
     var maxActual = 0;
     groups.forEach(function (g) {
       var v = (s.byGroup[g] && s.byGroup[g].actual) || 0;
@@ -503,14 +520,36 @@
     $('tx-modal-title').textContent = tx ? '거래 수정' : '새 거래';
     $('tx-date').value = tx ? tx.date : todayYMD();
     $('tx-member').value = tx ? tx.member : defaultMemberForMe();
-    $('tx-group').value = tx ? tx.group : '변동지출';
+
+    var g = tx ? normGroup(tx.group) : '지출';
+    $('tx-group').value = bootstrap.budgetCategories[g] ? g : '지출';
     updateTxCategoryOptions();
-    $('tx-category').value = tx ? tx.category : ($('tx-category').options[0] && $('tx-category').options[0].value);
+    if (tx) {
+      ensureTxCategoryOption(tx.category);
+      $('tx-category').value = tx.category;
+    } else {
+      $('tx-category').value = ($('tx-category').options[0] && $('tx-category').options[0].value) || '';
+    }
+
     $('tx-budget').value = tx ? tx.budget : 0;
     $('tx-actual').value = tx ? tx.actual : '';
     $('tx-note').value = tx ? tx.note : '';
     openModal('tx-modal');
     setTimeout(function () { $('tx-actual').focus(); }, 150);
+  }
+
+  // 목록에서 빼기로 한 과거 소분류(💸 용돈 / 📚 교육)가 저장된 행을 수정할 때
+  // 소분류가 사라져 알 수 없게 되는 것을 막는다.
+  function ensureTxCategoryOption(cat) {
+    if (!cat) return;
+    var sel = $('tx-category');
+    for (var i = 0; i < sel.options.length; i++) {
+      if (sel.options[i].value === cat) return;
+    }
+    var o = document.createElement('option');
+    o.value = cat;
+    o.textContent = cat;
+    sel.appendChild(o);
   }
 
   function onTxSubmit(e) {
@@ -564,6 +603,7 @@
   function setupSettings() {
     $('settings-btn').addEventListener('click', openSettings);
     $('settings-save-btn').addEventListener('click', saveSettings);
+    setupSettingsTabs();
     $('settings-add-user').addEventListener('click', function () {
       collectSettingsUsers();
       settings.users.push({ email: '', nickname: '', defaultMember: settings.members[0] || '' });
@@ -578,6 +618,65 @@
       settings.users.splice(Number(del.getAttribute('data-del')), 1);
       renderSettingsUsers();
     });
+
+    // ── 고정지출 탭 ──
+    $('settings-add-recurring').addEventListener('click', addRecurringItem);
+    $('settings-recurring-save-btn').addEventListener('click', saveRecurring);
+    var recList = $('settings-recurring-list');
+    recList.addEventListener('click', function (e) {
+      var del = e.target.closest('[data-rec-del]');
+      if (!del) return;
+      collectRecurring();
+      recurring.items.splice(Number(del.getAttribute('data-rec-del')), 1);
+      renderRecurringItems();
+    });
+    recList.addEventListener('input', function (e) {
+      var t = e.target;
+      if (!t || !t.classList) return;
+      if (t.classList.contains('rec-amount')) {
+        var cleaned = t.value.replace(/[^0-9]/g, '');
+        if (cleaned !== t.value) t.value = cleaned;
+      }
+    });
+    recList.addEventListener('change', function (e) {
+      var t = e.target;
+      if (!t || !t.classList) return;
+      if (t.classList.contains('rec-group')) {
+        var card = t.closest('.rec-card');
+        if (!card) return;
+        var sel = card.querySelector('.rec-category');
+        var keep = sel.value;
+        var list = bootstrap.budgetCategories[t.value] || [];
+        sel.innerHTML = recCategoryOptions(t.value, '');
+        if (list.indexOf(keep) !== -1) sel.value = keep;
+      }
+      if (t.classList.contains('rec-day')) {
+        var v = Number(String(t.value).replace(/[^0-9]/g, ''));
+        if (!v) { t.value = ''; return; }
+        if (v > 31) t.value = '31';
+        if (v < 1) t.value = '1';
+      }
+    });
+  }
+
+  // 설정 모달 위 탭: 사용자 설정 / 고정지출
+  function setupSettingsTabs() {
+    var tabs = document.querySelectorAll('.settings-tabs button');
+    Array.prototype.forEach.call(tabs, function (btn) {
+      btn.addEventListener('click', function () {
+        switchSettingsTab(btn.getAttribute('data-settings-tab'));
+      });
+    });
+  }
+
+  function switchSettingsTab(name) {
+    var tabs = document.querySelectorAll('.settings-tabs button');
+    Array.prototype.forEach.call(tabs, function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-settings-tab') === name);
+    });
+    $('settings-panel-users').style.display = (name === 'recurring') ? 'none' : '';
+    $('settings-panel-recurring').style.display = (name === 'recurring') ? '' : 'none';
+    if (name === 'recurring') loadRecurringSettings();
   }
 
   function setSettingsBusy(busy) {
@@ -595,6 +694,8 @@
       settings.members = res.members || bootstrap.members;
       renderSettingsUsers();
       setSettingsBusy(false);
+      // 고정지출 탭이 열려 있으면 마지막 자동 등록 상태를 다시 가져온다
+      if ($('settings-panel-recurring').style.display !== 'none') loadRecurringSettings(true);
     }).catch(function (err) {
       $('settings-user-list').innerHTML =
         '<div class="settings-loading">' + escapeHtml(err.message) + '</div>';
@@ -692,6 +793,194 @@
   }
 
   // ═════════════════════════════════════════════════════════
+  // 설정 > 고정지출 (매달 자동 등록)
+  //  - 저장 위치: Script Properties (Recurring.gs / RECURRING_TX_JSON)
+  //  - 매일 오전 6시(서울) 트리거가 runDailyRecurringTransactions 를 실행
+  // ═════════════════════════════════════════════════════════
+  var recurring = { items: [], me: '', loaded: false };
+  var REC_DEFAULT_GROUP = '지출';
+
+  function loadRecurringSettings(force) {
+    if (recurring.loaded && !force) return Promise.resolve();
+    $('settings-recurring-list').innerHTML = '<div class="settings-loading">불러오는 중…</div>';
+    return call('getRecurringTransactions').then(function (res) {
+      recurring.items = (res && res.items) || [];
+      recurring.me = (res && res.me) || '';
+      recurring.loaded = true;
+      renderRecurringItems();
+    }).catch(function (err) {
+      $('settings-recurring-list').innerHTML =
+        '<div class="settings-loading">' + escapeHtml(err.message) + '</div>';
+    });
+  }
+
+  function recCategoryOptions(group, selected) {
+    var list = bootstrap.budgetCategories[group] || [];
+    var html = list.map(function (c) {
+      return '<option value="' + escapeHtml(c) + '"' +
+        (c === selected ? ' selected' : '') + '>' + escapeHtml(c) + '</option>';
+    }).join('');
+    // 목록에서 빠진 과거 소분류가 저장돼 있으면 그대로 보여 준다 (값이 몰래 바뀌지 않게)
+    if (selected && list.indexOf(selected) === -1) {
+      html += '<option value="' + escapeHtml(selected) + '" selected>' + escapeHtml(selected) + '</option>';
+    }
+    return html;
+  }
+
+  function recStatusText(it) {
+    if (it.enabled === false) return '일시정지 상태예요. “사용”을 체크하면 다시 자동 등록돼요.';
+    var d = Number(it.day) || 1;
+    var base = '매달 ' + d + '일' + (d > 28 ? ' (그 날이 없으면 말일에)' : '') + ' 자동 등록';
+    if (it.lastRunMonth) return base + ' · 마지막 자동 등록 ' + it.lastRunMonth;
+    return base + ' · 아직 자동 등록된 적 없음';
+  }
+
+  function renderRecurringItems() {
+    var box = $('settings-recurring-list');
+    box.innerHTML = '';
+
+    if (!recurring.items.length) {
+      box.innerHTML = '<div class="settings-loading">아직 등록된 고정지출이 없어요.<br>아래 버튼으로 추가해 보세요.</div>';
+      return;
+    }
+
+    recurring.items.forEach(function (it, i) {
+      var memberOpts = bootstrap.members.map(function (m) {
+        return '<option value="' + escapeHtml(m) + '"' + (m === it.member ? ' selected' : '') + '>' +
+          escapeHtml(m) + '</option>';
+      }).join('');
+      var groupOpts = allGroups().map(function (g) {
+        return '<option value="' + escapeHtml(g) + '"' + (g === it.group ? ' selected' : '') + '>' +
+          escapeHtml(g) + '</option>';
+      }).join('');
+
+      var card = document.createElement('div');
+      card.className = 'rec-card';
+      card.setAttribute('data-idx', String(i));
+      card.innerHTML =
+        '<div class="rec-card-head">' +
+          '<span class="rec-card-title">고정지출 ' + (i + 1) + '</span>' +
+          '<span class="rec-card-actions">' +
+            '<label class="rec-toggle"><input type="checkbox" class="rec-enabled"' +
+              (it.enabled === false ? '' : ' checked') + '> 사용</label>' +
+            '<button type="button" class="user-del" data-rec-del="' + i + '">삭제</button>' +
+          '</span>' +
+        '</div>' +
+        '<div class="rec-row-day">' +
+          '<div class="field">' +
+            '<label>매달 실행일</label>' +
+            '<input type="number" class="rec-day" inputmode="numeric" min="1" max="31" step="1" ' +
+                   'value="' + escapeHtml(it.day) + '">' +
+          '</div>' +
+          '<div class="field">' +
+            '<label>구성원</label>' +
+            '<select class="rec-member">' + memberOpts + '</select>' +
+          '</div>' +
+        '</div>' +
+        '<div class="rec-row-2">' +
+          '<div class="field"><label>대분류</label><select class="rec-group">' + groupOpts + '</select></div>' +
+          '<div class="field"><label>소분류</label><select class="rec-category">' +
+            recCategoryOptions(it.group, it.category) + '</select></div>' +
+        '</div>' +
+        '<div class="rec-row-2">' +
+          '<div class="field"><label>금액 (₩)</label>' +
+            '<input type="text" class="rec-amount" inputmode="numeric" autocomplete="off" placeholder="0" ' +
+                   'value="' + (it.amount ? escapeHtml(it.amount) : '') + '"></div>' +
+          '<div class="field"><label>비고 (선택)</label>' +
+            '<input type="text" class="rec-note" maxlength="200" placeholder="예: 자동차보험" ' +
+                   'value="' + escapeHtml(it.note) + '"></div>' +
+        '</div>' +
+        '<p class="rec-meta">' + escapeHtml(recStatusText(it)) + '</p>';
+      box.appendChild(card);
+    });
+  }
+
+  // 화면의 입력값을 recurring.items 로 모음 (추가/삭제로 다시 그리기 전에 호출)
+  function collectRecurring() {
+    var cards = $('settings-recurring-list').querySelectorAll('.rec-card');
+    if (!cards.length) return;
+    var prevItems = recurring.items;
+    recurring.items = Array.prototype.map.call(cards, function (card, i) {
+      var prev = prevItems[i] || {};
+      return {
+        id: prev.id || '',
+        day: Number(String(card.querySelector('.rec-day').value).replace(/[^0-9]/g, '')) || 0,
+        member: card.querySelector('.rec-member').value,
+        group: card.querySelector('.rec-group').value,
+        category: card.querySelector('.rec-category').value,
+        amount: Number(String(card.querySelector('.rec-amount').value).replace(/[^0-9]/g, '')) || 0,
+        note: card.querySelector('.rec-note').value.trim(),
+        enabled: card.querySelector('.rec-enabled').checked,
+        lastRunMonth: prev.lastRunMonth || '',
+      };
+    });
+  }
+
+  function addRecurringItem() {
+    collectRecurring();
+    var g = REC_DEFAULT_GROUP;
+    var cats = bootstrap.budgetCategories[g] || [];
+    recurring.items.push({
+      id: '',
+      day: 1,
+      member: defaultMemberForMe(),
+      group: g,
+      category: cats[0] || '',
+      amount: 0,
+      note: '',
+      enabled: true,
+      lastRunMonth: '',
+    });
+    renderRecurringItems();
+
+    var cards = $('settings-recurring-list').querySelectorAll('.rec-card');
+    if (cards.length) {
+      var last = cards[cards.length - 1];
+      if (last.scrollIntoView) last.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      last.querySelector('.rec-day').focus();
+    }
+  }
+
+  function saveRecurring() {
+    collectRecurring();
+
+    // 서버가 최종 검증하지만, 흔한 실수는 바로 알려주기 위해 1차 검사
+    for (var i = 0; i < recurring.items.length; i++) {
+      var it = recurring.items[i];
+      if (!it.day || it.day < 1 || it.day > 31) {
+        toast((i + 1) + '번째 고정지출: 매달 실행일을 1~31 사이로 입력해 주세요.', true);
+        return;
+      }
+      if (!it.category) {
+        toast((i + 1) + '번째 고정지출: 소분류를 선택해 주세요.', true);
+        return;
+      }
+      if (!it.amount || it.amount < 1) {
+        toast((i + 1) + '번째 고정지출: 금액을 1원 이상 입력해 주세요.', true);
+        return;
+      }
+    }
+
+    var btn = $('settings-recurring-save-btn');
+    btn.disabled = true;
+    btn.textContent = '저장 중…';
+    call('saveRecurringTransactions', recurring.items).then(function (res) {
+      recurring.items = (res && res.items) || [];
+      recurring.loaded = true;
+      renderRecurringItems();
+      toast('고정지출을 저장했어요');
+      if (res && res.trigger && res.trigger.ok === false) {
+        setTimeout(function () { toast(res.trigger.message, true); }, 1400);
+      }
+    }).catch(function (err) {
+      toast(err.message, true);
+    }).then(function () {
+      btn.textContent = '저장';
+      btn.disabled = false;
+    });
+  }
+
+  // ═════════════════════════════════════════════════════════
   // 차트 모달 (카테고리 카드 클릭 → 도넛 파이 차트)
   // ═════════════════════════════════════════════════════════
   function openGroupChartModal(group) {
@@ -703,8 +992,8 @@
     if (group === '_all') {
       // 히어로 카드 → 대분류 전체 비교
       title = '이번 달 전체 현황';
-      var allGroups = ['수입', '저축', '투자', '고정지출', '변동지출'];
-      items = allGroups.map(function (g) {
+      var allGs = allGroups();
+      items = allGs.map(function (g) {
         return { label: g, value: (s.byGroup[g] && s.byGroup[g].actual) || 0 };
       }).filter(function (it) { return it.value > 0; });
     } else {

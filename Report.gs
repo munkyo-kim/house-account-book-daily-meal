@@ -111,19 +111,21 @@ function report_emptyData_() {
 }
 
 function report_calcMetrics_(items) {
-  var byGroup    = { '수입': 0, '저축': 0, '투자': 0, '고정지출': 0, '변동지출': 0 };
+  // 과거 '고정지출'/'변동지출' 행은 '지출' 로 합산한다. (Budget.gs normalizeBudgetGroup_)
+  var byGroup    = { '수입': 0, '저축': 0, '투자': 0, '지출': 0 };
   var byCategory = {};
 
   items.forEach(function (it) {
-    if (it.group in byGroup) byGroup[it.group] += it.actual;
+    var g = normalizeBudgetGroup_(it.group);
+    if (g in byGroup) byGroup[g] += it.actual;
     if (it.category) {
-      if (!byCategory[it.category]) byCategory[it.category] = { group: it.group, actual: 0 };
+      if (!byCategory[it.category]) byCategory[it.category] = { group: g, actual: 0 };
       byCategory[it.category].actual += it.actual;
     }
   });
 
   var income  = byGroup['수입'];
-  var expense = byGroup['고정지출'] + byGroup['변동지출'];
+  var expense = byGroup['지출'];
   var saving  = byGroup['저축'];
   var invest  = byGroup['투자'];
   return {
@@ -176,7 +178,7 @@ function buildReportHtml_(rYear, rMonth, cur, prev, m2, prevInfo, m2Info) {
     income:    '#0e7c5c', incomeBg: '#ecf7f1',
     expense:   '#b84547', expenseBg: '#fbeef0',
     saving:    '#2563eb', invest: '#7c3aed',
-    variable:  '#f97316', fixed: '#64748b',
+    variable:  '#f97316',
     food:      '#c2410c', foodBg: '#fff1ea',
     minhee:    '#10b981',
   };
@@ -366,12 +368,11 @@ function buildReportHtml_(rYear, rMonth, cur, prev, m2, prevInfo, m2Info) {
 
   divider() +
 
-  // 3. 지출 분석
+  // 3. 지출 분석 (고정지출 + 변동지출 → '지출' 하나)
   secLabel('📋', '지출 분석') +
-  (cur.byGroup['변동지출'] > 0 ? analysisGroup('변동지출', cur.byGroup['변동지출'], totalOutflow, C.variable) : '') +
-  (cur.byGroup['고정지출'] > 0 ? analysisGroup('고정지출', cur.byGroup['고정지출'], totalOutflow, C.fixed)    : '') +
-  (cur.saving > 0             ? analysisGroup('저축',     cur.saving,              totalOutflow, C.saving)   : '') +
-  (cur.invest > 0             ? analysisGroup('투자',     cur.invest,              totalOutflow, C.invest)   : '') +
+  (cur.byGroup['지출'] > 0 ? analysisGroup('지출', cur.byGroup['지출'], totalOutflow, C.variable) : '') +
+  (cur.saving > 0       ? analysisGroup('저축', cur.saving,          totalOutflow, C.saving)   : '') +
+  (cur.invest > 0       ? analysisGroup('투자', cur.invest,          totalOutflow, C.invest)   : '') +
 
   divider() +
 
