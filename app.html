@@ -314,7 +314,11 @@
         '</div>' +
       '</div>';
 
-    var groups = allGroups();
+    // 상단 대분류 요약 카드는 2×2 배열: 1행 수입·지출 / 2행 저축·투자
+    var summaryOrder = ['수입', '지출', '저축', '투자'];
+    var knownGroups = allGroups();
+    var groups = summaryOrder.filter(function (g) { return knownGroups.indexOf(g) !== -1; })
+      .concat(knownGroups.filter(function (g) { return summaryOrder.indexOf(g) === -1; }));
     var maxActual = 0;
     groups.forEach(function (g) {
       var v = (s.byGroup[g] && s.byGroup[g].actual) || 0;
