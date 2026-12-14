@@ -641,6 +641,28 @@
     font-family: 'SF Mono', Consolas, monospace;
   }
 
+  /* ───────── 차트 모달 구성원 필터 (전체 | 문교 | 민희) ───────── */
+  .chart-member-filter {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    margin: -4px 0 14px;
+  }
+  .chart-member-filter:empty { display: none; }
+  .chart-member-filter .chip {
+    padding: 7px 14px;
+    font-size: 13px; font-weight: 600; letter-spacing: -0.01em;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .chart-member-filter .chip.active {
+    background: var(--ink); color: #fff; border-color: var(--ink);
+    box-shadow: 0 2px 8px rgba(24,24,27,0.18);
+  }
+  .chart-member-filter .chip.active:active { transform: scale(0.96); }
+  .chart-empty-state { padding: 44px 20px; }
+  .chart-empty-hint { margin-top: 8px; font-size: 12.5px; color: var(--muted-2); }
+  @media (max-width: 400px) {
+    .chart-member-filter .chip { padding: 7px 13px; font-size: 12.5px; }
+  }
+
   /* ───────── 차트 범례 ───────── */
   .chart-legend {
     display: flex; flex-direction: column;
