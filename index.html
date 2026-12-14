@@ -189,6 +189,7 @@
       </div>
       <div class="settings-tabs">
         <button type="button" class="active" data-settings-tab="users">사용자 설정</button>
+        <button type="button" data-settings-tab="recurring">고정지출</button>
       </div>
       <div id="settings-panel-users">
         <p class="settings-hint">
@@ -200,6 +201,25 @@
         <p class="settings-warn">⚠️ 여기에 추가한 이메일은 가계부 내용을 모두 볼 수 있어요. 본인 계정은 삭제하거나 바꿀 수 없어요.</p>
         <div class="modal-actions">
           <button type="button" class="btn btn-primary" id="settings-save-btn">저장</button>
+          <button type="button" class="btn btn-secondary" data-close="settings-modal">취소</button>
+        </div>
+      </div>
+
+      <!-- 설정 > 고정지출 : 매달 지정한 날에 거래가 자동으로 추가됨 -->
+      <div id="settings-panel-recurring" style="display:none;">
+        <p class="settings-hint">
+          매달 정해진 날에 거래가 자동으로 추가돼요.<br>
+          예) 매달 <b>14일</b> · 대분류 <b>지출</b> · 소분류 <b>🛡️ 보험</b> · <b>100,000원</b> · 비고 <b>자동차보험</b>
+          → 매달 14일에 그 거래가 자동으로 기록돼요.
+        </p>
+        <div id="settings-recurring-list"></div>
+        <button type="button" class="btn btn-secondary settings-add" id="settings-add-recurring">＋ 고정지출 추가</button>
+        <p class="settings-warn">
+          ⚠️ 29~31일로 설정하면 그 날짜가 없는 달에는 말일에 자동 등록돼요.
+          자동 등록은 매일 오전 6시(서울)에 확인해요. 같은 달에 두 번 들어가지 않아요.
+        </p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-primary" id="settings-recurring-save-btn">저장</button>
           <button type="button" class="btn btn-secondary" data-close="settings-modal">취소</button>
         </div>
       </div>

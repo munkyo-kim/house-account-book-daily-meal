@@ -8,6 +8,32 @@
  */
 
 /**
+ * 과거 데이터 호환 (필수)
+ * ─────────────────────────────────────────────────────────────
+ * 운영 시트(`거래내역`)의 과거 행에는 대분류가 '고정지출' / '변동지출' 로 저장되어 있다.
+ * 2026-12 개편으로 두 대분류가 '지출' 하나로 합쳐졌으므로,
+ * 읽을 때만 '지출' 로 바꿔서 요약·필터·차트·리포트에 누락 없이 합산한다.
+ *
+ * ※ 시트의 과거 데이터 자체는 절대 덮어쓰지 않는다. (읽기 시 정규화만 수행)
+ *   사용자가 그 행을 직접 수정해 저장할 때만 '지출' 로 바뀐다.
+ */
+const LEGACY_BUDGET_GROUPS_ = { '고정지출': '지출', '변동지출': '지출' };
+
+/**
+ * 예전에 쓰던 소분류 중 목록에서 빠진 것들.
+ * 과거 행을 수정할 때 '알 수 없는 카테고리' 로 막히지 않도록 '지출' 로 인정한다.
+ */
+const LEGACY_BUDGET_CATEGORIES_ = { '💸 용돈': '지출', '📚 교육': '지출' };
+
+/**
+ * 대분류 값을 현재 기준으로 정규화. (모르는 값은 그대로 둔다 → 요약에서 무시됨)
+ */
+function normalizeBudgetGroup_(group) {
+  var g = String(group == null ? '' : group).trim();
+  return LEGACY_BUDGET_GROUPS_[g] || g;
+}
+
+/**
  * 대분류 문자열로 카테고리가 유효한지 확인하고,
  * 카테고리 문자열에서 대분류를 역추적.
  */
@@ -15,18 +41,21 @@ function resolveBudgetGroup_(category) {
   for (var group in BUDGET_CATEGORIES) {
     if (BUDGET_CATEGORIES[group].indexOf(category) !== -1) return group;
   }
+  // 목록에서 빠진 예전 소분류도 '지출' 로 인정 (과거 행 편집용)
+  if (LEGACY_BUDGET_CATEGORIES_[category]) return LEGACY_BUDGET_CATEGORIES_[category];
   return null;
 }
 
 /**
  * Row 배열 → 객체로 변환.
+ * 대분류는 읽는 시점에 정규화한다. (과거 '고정지출'/'변동지출' → '지출')
  */
 function budgetRowToObject_(row) {
   return {
     id:        row[0],
     date:      row[1] instanceof Date ? Utilities.formatDate(row[1], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(row[1] || ''),
     member:    String(row[2] || ''),
-    group:     String(row[3] || ''),
+    group:     normalizeBudgetGroup_(row[3]),
     category:  String(row[4] || ''),
     budget:    Number(row[5]) || 0,
     actual:    Number(row[6]) || 0,
@@ -93,12 +122,10 @@ function validateTransaction_(data) {
 function addTransaction(data) {
   requireAuth_();
   var clean = validateTransaction_(data);
-  var sheet = getBudgetDataSheet_();
   var now = new Date().toISOString();
-  var id = Utilities.getUuid();
 
-  var row = budgetObjectToRow_({
-    id: id,
+  return appendBudgetRow_({
+    id: Utilities.getUuid(),
     date: clean.date,
     member: clean.member,
     group: clean.group,
@@ -109,8 +136,34 @@ function addTransaction(data) {
     createdAt: now,
     updatedAt: now,
   });
+}
 
-  sheet.appendRow(row);
+/**
+ * 시트에 거래 한 줄을 추가하는 내부 헬퍼 (검증 없음).
+ * - 일일 자동 등록 트리거(Recurring.gs)처럼 Session.getActiveUser() 가 비어 있는
+ *   컨텍스트에서 쓰기 위한 것. 그런 경우 requireAuth_() 를 타지 않는다.
+ * - 반대로 웹 요청(로그인 사용자가 있는 경우)에서 이 함수가 불리면
+ *   반드시 requireAuth_() 를 통과해야 한다. → 화이트리스트 밖 계정이
+ *   google.script.run 으로 직접 불러 시트에 쓸 수 없다.
+ */
+function appendBudgetRow_(obj) {
+  if (getCurrentUserEmail_()) requireAuth_();
+
+  var now = new Date().toISOString();
+  var row = budgetObjectToRow_({
+    id:        obj.id || Utilities.getUuid(),
+    date:      obj.date,
+    member:    obj.member || CONFIG.MEMBERS[0],
+    group:     normalizeBudgetGroup_(obj.group),
+    category:  obj.category,
+    budget:    Number(obj.budget) || 0,
+    actual:    Number(obj.actual) || 0,
+    note:      String(obj.note || '').slice(0, 500),
+    createdAt: obj.createdAt || now,
+    updatedAt: obj.updatedAt || now,
+  });
+
+  getBudgetDataSheet_().appendRow(row);
   return budgetRowToObject_(row);
 }
 
@@ -202,24 +255,25 @@ function summarize_(items) {
   var s = emptyBudgetSummary_();
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
-    if (!s.byGroup[it.group]) continue;
-    s.byGroup[it.group].budget += it.budget;
-    s.byGroup[it.group].actual += it.actual;
+    // 과거 '고정지출'/'변동지출' 행도 '지출' 로 합산된다.
+    var g = normalizeBudgetGroup_(it.group);
+    if (!s.byGroup[g]) continue;
+    s.byGroup[g].budget += it.budget;
+    s.byGroup[g].actual += it.actual;
 
     if (!s.byCategory[it.category]) {
-      s.byCategory[it.category] = { group: it.group, budget: 0, actual: 0 };
+      s.byCategory[it.category] = { group: g, budget: 0, actual: 0 };
     }
     s.byCategory[it.category].budget += it.budget;
     s.byCategory[it.category].actual += it.actual;
   }
 
-  // 잉여 현금 = 수입 - (저축 + 투자 + 고정지출 + 변동지출)
+  // 잉여 현금 = 수입 - (저축 + 투자 + 지출)
   var income = s.byGroup['수입'].actual;
   var outflow =
     s.byGroup['저축'].actual +
     s.byGroup['투자'].actual +
-    s.byGroup['고정지출'].actual +
-    s.byGroup['변동지출'].actual;
+    s.byGroup['지출'].actual;
   s.surplus = income - outflow;
   s.totalIncome = income;
   s.totalOutflow = outflow;

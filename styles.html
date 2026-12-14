@@ -21,8 +21,7 @@
 
     --saving:   #2563eb;
     --invest:   #7c3aed;
-    --fixed:    #64748b;
-    --variable: #c2410c;
+    --expense-cat: #ea580c;
 
     --radius-lg: 16px;
     --radius:    12px;
@@ -143,6 +142,35 @@
   .user-del:hover { background: var(--expense-bg); }
   .user-card input[readonly] { color: var(--muted); background: var(--surface-2); }
   .settings-add { width: 100%; }
+
+  /* ───────── 설정 > 고정지출 카드 ───────── */
+  .rec-card {
+    border: 1px solid var(--border-soft); border-radius: 14px;
+    padding: 12px 12px 2px; margin-bottom: 10px;
+    background: var(--surface-2);
+  }
+  .rec-card-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; margin-bottom: 8px; min-height: 26px;
+  }
+  .rec-card-title { font-size: 13px; font-weight: 700; color: var(--ink-2); }
+  .rec-card-actions { display: flex; align-items: center; gap: 4px; }
+  .rec-toggle {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 12.5px; font-weight: 600; color: var(--muted);
+    padding: 4px 6px; border-radius: 8px; cursor: pointer;
+  }
+  .rec-toggle:hover { background: var(--surface); }
+  .rec-toggle input[type="checkbox"] {
+    width: 16px; height: 16px; min-width: 16px; margin: 0; padding: 0;
+    accent-color: var(--ink); flex-shrink: 0;
+  }
+  .rec-row-day { display: grid; grid-template-columns: 96px 1fr; gap: 10px; }
+  .rec-row-2   { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .rec-meta {
+    font-size: 11.5px; color: var(--muted-2);
+    margin: 0 0 8px; line-height: 1.5;
+  }
 
   .tab-nav {
     max-width: 720px; margin: 0 auto;
@@ -323,8 +351,7 @@
   .cat-card[data-g="수입"]    .cat-dot, .cat-card[data-g="수입"]    .cat-bar-fill { background: var(--income); }
   .cat-card[data-g="저축"]    .cat-dot, .cat-card[data-g="저축"]    .cat-bar-fill { background: var(--saving); }
   .cat-card[data-g="투자"]    .cat-dot, .cat-card[data-g="투자"]    .cat-bar-fill { background: var(--invest); }
-  .cat-card[data-g="고정지출"] .cat-dot, .cat-card[data-g="고정지출"] .cat-bar-fill { background: var(--fixed); }
-  .cat-card[data-g="변동지출"] .cat-dot, .cat-card[data-g="변동지출"] .cat-bar-fill { background: var(--variable); }
+  .cat-card[data-g="지출"] .cat-dot, .cat-card[data-g="지출"] .cat-bar-fill { background: var(--expense-cat); }
   .cat-bar {
     height: 4px; background: var(--border-soft);
     border-radius: 999px; overflow: hidden;
@@ -415,8 +442,7 @@
   .tx-icon[data-g="수입"]    { background: var(--income-bg); }
   .tx-icon[data-g="저축"]    { background: #eff6ff; }
   .tx-icon[data-g="투자"]    { background: #f5f0ff; }
-  .tx-icon[data-g="고정지출"] { background: #f1f5f9; }
-  .tx-icon[data-g="변동지출"] { background: #fff1ea; }
+  .tx-icon[data-g="지출"] { background: #fff1ea; }
   .tx-body { min-width: 0; }
   .tx-title {
     font-size: 14.5px; font-weight: 600; letter-spacing: -0.01em;
@@ -448,6 +474,11 @@
     .hero-value { font-size: 28px; }
     .hero-card { padding: 20px 18px; }
     .tx-item { padding: 12px 14px; gap: 10px; }
+    .rec-row-2 { gap: 8px; }
+  }
+  @media (max-width: 380px) {
+    .rec-row-2 { grid-template-columns: 1fr; }
+    .rec-row-day { grid-template-columns: 84px 1fr; }
   }
 
   /* ───────── 모달 ───────── */
