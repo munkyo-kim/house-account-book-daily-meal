@@ -141,6 +141,7 @@
     $('budget-prev').addEventListener('click', function () { shiftBudgetMonth(-1); });
     $('budget-next').addEventListener('click', function () { shiftBudgetMonth(1); });
     $('budget-add-btn').addEventListener('click', function () { openTxModal(null); });
+    setupRefreshButton();
 
     // 헤더의 '가계부' 탭을 누르면 맨 위로 스크롤
     var budgetTab = document.querySelector('.tab-nav button[data-tab="budget"]');
@@ -1211,6 +1212,34 @@
       state.budget.summary = data.summary;
       renderBudgetSummary();
       renderBudgetList();
+    });
+  }
+
+  // 우측 하단 새로고침 버튼: 당겨서 새로고침과 같은 동작을 클릭 한 번으로
+  function setupRefreshButton() {
+    var btn = $('budget-refresh-btn');
+    if (!btn) return;
+
+    btn.addEventListener('click', function () {
+      if (btn.disabled || btn.classList.contains('is-loading')) return; // 중복 실행 방지
+
+      btn.disabled = true;
+      btn.classList.add('is-loading');
+      btn.setAttribute('aria-busy', 'true');
+
+      function done() {
+        btn.classList.remove('is-loading');
+        btn.removeAttribute('aria-busy');
+        btn.disabled = false;
+      }
+
+      pullToRefresh().then(function () {
+        toast('새로고침 완료');
+        done();
+      }).catch(function (err) {
+        toast((err && err.message) || '새로고침 실패', true);
+        done();
+      });
     });
   }
 
