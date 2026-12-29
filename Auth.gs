@@ -9,23 +9,60 @@
  */
 
 /**
+ * 테스트 프로젝트 전용 "로그인 생략" 스위치. (기본값: 꺼짐 = 로그인 필요)
+ * ─────────────────────────────────────────────────────────────
+ * - Script Properties 에 아래 두 값이 **모두** 있을 때만 true:
+ *     ENV       = test
+ *     SKIP_AUTH = true
+ * - 운영 프로젝트에는 ENV / SKIP_AUTH 속성이 없으므로 항상 false →
+ *   기존과 똑같이 구글 로그인 + 이메일 화이트리스트 검사가 동작한다.
+ * - true 이면 "모든 사용자(익명) / 나로 실행" 으로 배포한 테스트 웹앱에서
+ *   구글 계정 없이 들어온 방문자를 허용 목록의 첫 번째 사용자(보통 프로젝트 소유자)로 취급한다.
+ *   ※ 이 상태에서는 링크를 아는 사람이면 누구나 테스트 시트를 읽고 쓸 수 있으므로
+ *     테스트 프로젝트에만 쓴다. (TEST_ENV.md 참고)
+ */
+function isAuthSkipped_() {
+  try {
+    if (String(CONFIG.ENV || '').toLowerCase() !== 'test') return false; // 기본값: 로그인 필요
+    var props = PropertiesService.getScriptProperties();
+    var env = String(props.getProperty('ENV') || '').trim().toLowerCase();
+    var skip = String(props.getProperty('SKIP_AUTH') || '').trim().toLowerCase();
+    return env === 'test' && skip === 'true';
+  } catch (e) {
+    return false;
+  }
+}
+
+/** 로그인 생략 시 방문자를 대신할 기본 사용자 이메일 (허용 목록의 첫 번째). */
+function getAuthSkippedEmail_() {
+  try {
+    var users = getUsers_();
+    if (users && users.length) return normalizeEmail_(users[0].email);
+  } catch (e) { /* 아래 빈 값 반환 */ }
+  return '';
+}
+
+/**
  * 현재 로그인한 사용자의 이메일을 반환.
  * 웹앱을 "Execute as: User accessing the web app" 으로 배포하면
  * Session.getActiveUser() 가 호출자 이메일을 돌려줍니다.
+ * (테스트 환경에서 SKIP_AUTH=true 이고 이메일이 비어 있으면 기본 사용자로 대체)
  */
 function getCurrentUserEmail_() {
   try {
     var email = Session.getActiveUser().getEmail();
-    return (email || '').toLowerCase().trim();
-  } catch (e) {
-    return '';
-  }
+    email = (email || '').toLowerCase().trim();
+    if (email) return email;
+  } catch (e) { /* 이메일을 얻지 못하면 아래에서 처리 */ }
+  if (isAuthSkipped_()) return getAuthSkippedEmail_();
+  return '';
 }
 
 /**
  * 현재 사용자가 허용 목록에 있는지 확인.
  */
 function isAuthorized_() {
+  if (isAuthSkipped_()) return true;
   var email = getCurrentUserEmail_();
   if (!email) return false;
   return findUser_(email) !== null;
