@@ -313,12 +313,7 @@ function buildReportHtml_(rYear, rMonth, cur, prev, m2, prevInfo, m2Info) {
 
   // ── 헤더 ──
   '<div style="background:#1a1a1a;padding:24px 28px 20px;">' +
-    '<table cellpadding="0" cellspacing="0" border="0" width="100%"><tr>' +
-      '<td style="font-size:14px;color:#ffffff;">미니뭉교 가계부</td>' +
-      '<td style="text-align:right;font-size:12px;color:rgba(255,255,255,0.45);">' +
-        rYear + '년 ' + rMonth + '월 1일 발송' +
-      '</td>' +
-    '</tr></table>' +
+    '<div style="font-size:14px;color:#ffffff;">미니뭉교 가계부</div>' +
     '<div style="font-size:22px;font-weight:500;color:#ffffff;margin-top:10px;">' + rName + ' 가계부 리포트</div>' +
     '<div style="font-size:12px;color:rgba(255,255,255,0.45);margin-top:4px;">' +
       rYear + '년 ' + rName + ' · 전체 기간' +
