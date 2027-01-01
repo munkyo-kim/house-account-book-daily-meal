@@ -51,8 +51,7 @@ function sendMonthlyReport() {
   var html = buildReportHtml_(
     rYear, rMonth, m0, m1, m2,
     { year: p1.year, month: p1.month },
-    { year: p2.year, month: p2.month },
-    today
+    { year: p2.year, month: p2.month }
   );
 
   MailApp.sendEmail({
@@ -169,12 +168,7 @@ function report_fmtDiff_(cur, prev) {
 // ─────────────────────────────────────────────────────────
 // HTML 이메일 빌드
 // ─────────────────────────────────────────────────────────
-function buildReportHtml_(rYear, rMonth, cur, prev, m2, prevInfo, m2Info, sentDate) {
-
-  // 헤더 우측 발송일 — 리포트 대상 월이 아니라 실제 발송한 날짜를 찍는다.
-  // (1월 1일 실행 → 전년 12월 리포트이므로 대상 월로 찍으면 "2026년 12월 1일 발송" 이 된다)
-  var sent   = sentDate || new Date();
-  var sentLabel = sent.getFullYear() + '년 ' + (sent.getMonth() + 1) + '월 ' + sent.getDate() + '일 발송';
+function buildReportHtml_(rYear, rMonth, cur, prev, m2, prevInfo, m2Info) {
 
   // 색상 팔레트
   var C = {
@@ -319,12 +313,7 @@ function buildReportHtml_(rYear, rMonth, cur, prev, m2, prevInfo, m2Info, sentDa
 
   // ── 헤더 ──
   '<div style="background:#1a1a1a;padding:24px 28px 20px;">' +
-    '<table cellpadding="0" cellspacing="0" border="0" width="100%"><tr>' +
-      '<td style="font-size:14px;color:#ffffff;">미니뭉교 가계부</td>' +
-      '<td style="text-align:right;font-size:12px;color:rgba(255,255,255,0.45);">' +
-        sentLabel +
-      '</td>' +
-    '</tr></table>' +
+    '<div style="font-size:14px;color:#ffffff;">미니뭉교 가계부</div>' +
     '<div style="font-size:22px;font-weight:500;color:#ffffff;margin-top:10px;">' + rName + ' 가계부 리포트</div>' +
     '<div style="font-size:12px;color:rgba(255,255,255,0.45);margin-top:4px;">' +
       rYear + '년 ' + rName + ' · 전체 기간' +
